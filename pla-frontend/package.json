@@ -1,0 +1,17 @@
+{
+  "name": "pla-frontend",
+  "version": "1.0.0",
+  "type": "module",
+  "description": "Puffy — Personal Life Administration System (Frontend)",
+  "scripts": {
+    "dev": "npx serve . -l 4173",
+    "start": "npx serve . -l 4173"
+  },
+  "keywords": [
+    "pwa",
+    "personal-admin",
+    "local-first"
+  ],
+  "author": "",
+  "license": "ISC"
+}
