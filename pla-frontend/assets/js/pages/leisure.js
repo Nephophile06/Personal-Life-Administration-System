@@ -210,25 +210,21 @@ function plusBanner(leisure) {
 function hubMarkup(leisure) {
   const totalCleared = GAME_IDS.reduce((sum, id) => sum + (Number(leisure?.[id]?.cleared) || 0), 0);
   const totalAvail = GAME_IDS.length * (isPremium(leisure) ? MAX_LEVEL : FREE_LEVELS);
+  const pct = totalAvail ? Math.min(100, Math.round((totalCleared / totalAvail) * 100)) : 0;
 
   return `<section class="page leisure-page">
-    ${pageHead({
-      eyebrow: '',
-      title: 'Leisure',
-      sub: 'Six quiet offline games with no timers or streaks — take a small break whenever you like.',
-      actions: `<span class="chip chip--ghost">${icon('wifi-off', 14)} Works offline</span>`,
-    })}
     <div class="leisure-hero">
       <div class="leisure-hero__lead">
-        <div class="leisure-hero__mark">${pip({ mood: 'sleepy', size: 60, title: 'Puffy, resting' })}</div>
+        <div class="leisure-hero__mark">${pip({ mood: 'sleepy', size: 64, title: 'Puffy, resting' })}</div>
         <div class="leisure-hero__copy">
-          <span class="card-kicker"><span class="pill-dot"></span> Five quiet minutes</span>
-          <p>Finish a board to open the next level, or pause halfway — progress stays locally on this device.</p>
+          <h1>Five quiet minutes.</h1>
+          <p>Six offline games with no timers or streaks — finish a board to unlock the next level, or pause halfway.</p>
         </div>
       </div>
       <div class="leisure-hero__stat">
         <strong>${totalCleared} / ${totalAvail}</strong>
         <span>${isPremium(leisure) ? 'levels cleared' : 'free levels cleared'}</span>
+        <div class="leisure-hero__bar" aria-hidden="true"><span style="width:${pct}%"></span></div>
       </div>
     </div>
     <div class="leisure-grid">

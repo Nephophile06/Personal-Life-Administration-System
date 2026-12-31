@@ -15,11 +15,9 @@ import {
   relativeDue,
   todayISO,
 } from '../ui/format.js';
-import { pageHead } from '../ui/widgets.js';
 import { icon } from '../icons.js';
 import { openSheet, confirmSheet } from '../ui/sheet.js';
 import { toast, toastError } from '../ui/toast.js';
-import { pip } from '../mascot.js';
 
 const FREQ_LABEL = Object.fromEntries(FREQUENCIES.map((f) => [f.id, f.label]));
 
@@ -52,7 +50,7 @@ const nextDueAfter = (bill, paidDate) => {
 };
 
 export default async function bills(root, ctx) {
-  let state = { bills: [] };
+  let state = { bills: [], filter: 'all' };
   let generation = 0;
 
   root.innerHTML = `<div class="page bills-page">
@@ -71,8 +69,7 @@ export default async function bills(root, ctx) {
   } catch (err) {
     console.error(err);
     root.innerHTML = `<div class="page"><div class="card card--pad-lg">
-      <span class="eyebrow">The regulars</span>
-      <h2 style="margin:10px 0 8px">Your bills didn’t load.</h2>
+      <h2 style="margin:0 0 8px">Bills didn’t load.</h2>
       <p class="muted small">The local database could not be read. Nothing has been lost — try reloading this page.</p>
       <button class="btn btn--primary" type="button" style="margin-top:16px" data-retry>Reload the page</button>
     </div></div>`;
@@ -87,54 +84,74 @@ export default async function bills(root, ctx) {
     const weekEnd = addDays(today, 7);
     const overdue = state.bills.filter((b) => b.nextDue < today);
     const week = state.bills.filter((b) => b.nextDue >= today && b.nextDue <= weekEnd);
+    const later = state.bills.filter((b) => b.nextDue > weekEnd);
     const monthNorm = state.bills.reduce((total, b) => total + monthlyEquivalent(b), 0);
-    const next = state.bills.filter((b) => b.nextDue >= today)[0] || state.bills[0];
     const month = today.slice(0, 7);
-    const paidThisMonth = state.bills.reduce(
-      (total, b) =>
-        total + (b.payments || []).filter((p) => (p.date || '').startsWith(month)).reduce((s, p) => s + Number(p.amount || 0), 0),
-      0
+    const monthName = formatDate(`${month}-01`, 'month-short');
+    const monthPayments = state.bills.flatMap((b) =>
+      (b.payments || []).filter((p) => (p.date || '').startsWith(month))
     );
-    const stillThisMonth = state.bills
-      .filter((b) => (b.nextDue || '').startsWith(month))
-      .reduce((total, b) => total + Number(b.amount || 0), 0);
+    const paidThisMonth = monthPayments.reduce((total, p) => total + Number(p.amount || 0), 0);
+    const paidCountThisMonth = monthPayments.length;
     return {
       today,
       overdue,
       week,
+      later,
       monthNorm,
-      next,
+      monthName,
       paidThisMonth,
-      stillThisMonth,
+      paidCountThisMonth,
       overdueTotal: sum(overdue),
       weekTotal: sum(week),
     };
   }
 
-  function ledger(s) {
-    const nextMeta = s.next
-      ? `${esc(s.next.name)} · ${relativeDue(s.next.nextDue, s.today).label.toLowerCase()}`
-      : 'Nothing on the calendar';
-    return `<section class="ledger bill-ledger" aria-label="Bills summary">
-      <div class="ledger-cell" data-ledger-cell="ochre">
-        <span class="ledger-cell__label"><span class="pill-dot"></span>Due this week</span>
-        <strong class="ledger-cell__value">${money(s.weekTotal, { cents: false })}</strong>
-        <span class="ledger-cell__note">${s.week.length} bill${s.week.length === 1 ? '' : 's'} in the next seven days</span>
+  function topBar() {
+    return `<h1 class="sr-only">Bills</h1>
+    <header class="bills-topbar">
+      <p class="bills-topbar__sub">Recurring bills, subscriptions, and due dates — mark paid to log the expense and roll forward.</p>
+      <div class="bills-topbar__actions">
+        <a class="btn btn--secondary" href="#/money">${icon('chart', 15)} Expenses</a>
+        <button class="btn btn--primary" type="button" data-action="add-bill">${icon('plus', 16)} Add bill</button>
       </div>
-      <div class="ledger-cell" data-ledger-cell="danger">
-        <span class="ledger-cell__label"><span class="pill-dot"></span>Overdue</span>
-        <strong class="ledger-cell__value">${s.overdue.length}</strong>
-        <span class="ledger-cell__note">${s.overdue.length ? `${money(s.overdueTotal, { cents: false })} waiting` : 'nothing chasing you'}</span>
+    </header>`;
+  }
+
+  function kpiCards(s) {
+    const hasOverdue = s.overdue.length > 0;
+    return `<section class="bills-kpis" aria-label="Bills overview">
+      <div class="card bills-kpi${hasOverdue ? ' bills-kpi--alert' : ''}">
+        <span class="bills-kpi__icon" data-tone="${hasOverdue ? 'danger' : 'sage'}" aria-hidden="true">${icon(hasOverdue ? 'clock' : 'check-circle', 20)}</span>
+        <div class="bills-kpi__body">
+          <span class="bills-kpi__label">Overdue</span>
+          <strong class="bills-kpi__value">${money(s.overdueTotal, { cents: false })}</strong>
+          <span class="bills-kpi__note">${hasOverdue ? `${s.overdue.length} bill${s.overdue.length === 1 ? '' : 's'} past due` : 'All bills on schedule'}</span>
+        </div>
       </div>
-      <div class="ledger-cell" data-ledger-cell="accent">
-        <span class="ledger-cell__label"><span class="pill-dot"></span>Monthly rhythm</span>
-        <strong class="ledger-cell__value">${money(s.monthNorm, { cents: false })}</strong>
-        <span class="ledger-cell__note">averaged across the year</span>
+      <div class="card bills-kpi">
+        <span class="bills-kpi__icon" data-tone="ochre" aria-hidden="true">${icon('calendar', 20)}</span>
+        <div class="bills-kpi__body">
+          <span class="bills-kpi__label">Due in 7 days</span>
+          <strong class="bills-kpi__value">${money(s.weekTotal, { cents: false })}</strong>
+          <span class="bills-kpi__note">${s.week.length} upcoming this week</span>
+        </div>
       </div>
-      <div class="ledger-cell" data-ledger-cell="sage">
-        <span class="ledger-cell__label"><span class="pill-dot"></span>Next up</span>
-        <strong class="ledger-cell__value">${s.next ? money(s.next.amount, { cents: false }) : '—'}</strong>
-        <span class="ledger-cell__note">${nextMeta}</span>
+      <div class="card bills-kpi">
+        <span class="bills-kpi__icon" data-tone="accent" aria-hidden="true">${icon('repeat', 20)}</span>
+        <div class="bills-kpi__body">
+          <span class="bills-kpi__label">Monthly average</span>
+          <strong class="bills-kpi__value">${money(s.monthNorm, { cents: false })}</strong>
+          <span class="bills-kpi__note">~${money(s.monthNorm * 12, { cents: false })} per year</span>
+        </div>
+      </div>
+      <div class="card bills-kpi">
+        <span class="bills-kpi__icon" data-tone="sage" aria-hidden="true">${icon('receipt', 20)}</span>
+        <div class="bills-kpi__body">
+          <span class="bills-kpi__label">Paid in ${esc(s.monthName)}</span>
+          <strong class="bills-kpi__value">${money(s.paidThisMonth, { cents: false })}</strong>
+          <span class="bills-kpi__note">${s.paidCountThisMonth} payment${s.paidCountThisMonth === 1 ? '' : 's'} recorded</span>
+        </div>
       </div>
     </section>`;
   }
@@ -143,25 +160,26 @@ export default async function bills(root, ctx) {
     const meta = billKind(bill.kind);
     const due = relativeDue(bill.nextDue, today);
     const last = (bill.payments || [])[0];
+    const shortCycle = { weekly: '/wk', monthly: '/mo', quarterly: '/qtr', yearly: '/yr' }[bill.frequency] || '';
     return `<li class="bill-row" data-id="${bill.id}" data-tone="${due.tone}">
-      <span class="bill-icon tone--${meta.tone}" aria-hidden="true">${icon(bill.icon || meta.icon, 19)}</span>
+      <span class="bill-icon tone--${meta.tone}" aria-hidden="true">${icon(bill.icon || meta.icon, 20)}</span>
       <div class="bill-body">
         <div class="bill-name-row">
           <h3>${esc(bill.name)}</h3>
-          ${due.tone === 'overdue' ? '<span class="tag tag--danger">Late</span>' : ''}
+          ${due.tone === 'overdue' ? '<span class="tag tag--danger">Overdue</span>' : due.tone === 'today' ? '<span class="tag tag--ochre">Due today</span>' : ''}
         </div>
         <p class="bill-meta">
           <span>${freqPhrase(bill.frequency)}</span>
           <span aria-hidden="true">·</span>
-          <span>${last ? `Last paid ${formatDate(last.date, 'short')}` : 'No payments yet'}</span>
+          <span>${last ? `Last paid ${formatDate(last.date, 'medium')}` : 'No payments yet'}</span>
           <span aria-hidden="true">·</span>
-          <span>${Number(bill.remindDaysBefore ?? 3) === 0 ? 'Reminder on the day' : `Reminder ${Number(bill.remindDaysBefore ?? 3)}d before`}</span>
+          <span>${Number(bill.remindDaysBefore ?? 3) === 0 ? 'Remind on due date' : `Remind ${Number(bill.remindDaysBefore ?? 3)}d before`}</span>
         </p>
         ${bill.notes ? `<p class="bill-note">${esc(bill.notes)}</p>` : ''}
       </div>
       <div class="bill-money">
-        <strong>${money(bill.amount)}</strong>
-        <span class="bill-due" data-tone="${due.tone}">${due.label}</span>
+        <strong>${money(bill.amount)}<small>${shortCycle}</small></strong>
+        <span class="bill-due" data-tone="${due.tone}">${due.label} · ${formatDate(bill.nextDue, 'medium')}</span>
       </div>
       <div class="bill-actions">
         <button class="btn btn--sm btn--secondary bill-pay" type="button" data-action="pay"
@@ -180,111 +198,68 @@ export default async function bills(root, ctx) {
     </li>`;
   }
 
-  function groups(s) {
-    const soon = state.bills.filter((b) => b.nextDue >= s.today && b.nextDue <= addDays(s.today, 7));
-    const later = state.bills.filter((b) => b.nextDue > addDays(s.today, 7));
+  function billsBoard(s) {
+    if (!state.bills.length) {
+      return `<div class="card empty">
+        <h3>No recurring bills yet</h3>
+        <p>Add rent, utilities, or subscriptions to track due dates and payment history.</p>
+        <button class="btn btn--primary" type="button" data-action="add-bill">${icon('plus', 15)} Add first bill</button>
+      </div>`;
+    }
     const sections = [
-      { id: 'overdue', title: 'Overdue', note: 'the ones to clear first', list: s.overdue },
-      { id: 'soon', title: 'Next seven days', note: 'on the near horizon', list: soon },
-      { id: 'later', title: 'Later', note: 'already handled by future you', list: later },
+      { id: 'overdue', title: 'Overdue', list: s.overdue },
+      { id: 'soon', title: 'Next 7 days', list: s.week },
+      { id: 'later', title: 'Upcoming later', list: s.later },
     ];
-    return sections
-      .filter((section) => section.list.length)
-      .map(
-        (section) => `<section class="bill-group" aria-labelledby="bill-group-${section.id}">
-          <div class="bill-group__head">
-            <h2 id="bill-group-${section.id}">${section.title} <span class="seg-count">${section.list.length}</span></h2>
-            <span class="bill-group__note">${section.note}</span>
-          </div>
-          <ul class="bill-list">${section.list.map((b) => billRow(b, s.today)).join('')}</ul>
-        </section>`
-      )
-      .join('');
-  }
+    const visible =
+      state.filter === 'all'
+        ? sections.filter((sec) => sec.list.length)
+        : sections.filter((sec) => sec.id === state.filter && sec.list.length);
+    const emptyMsg = {
+      overdue: 'No overdue bills — everything is on schedule.',
+      soon: 'No bills due in the next seven days.',
+      later: 'No bills scheduled beyond the next seven days.',
+    }[state.filter] || 'No bills match this filter.';
 
-  function rail(s) {
-    const next = state.bills.filter((b) => b.nextDue >= s.today).slice(0, 3);
-    const total = s.paidThisMonth + s.stillThisMonth;
-    const ratio = total ? Math.min(100, Math.round((s.paidThisMonth / total) * 100)) : 0;
-    return `<aside class="bills-rail" aria-label="Bills at a glance">
-      <section class="rail-card card">
-        <div class="rail-card__head">
-          <span class="card-kicker">Next up</span>
-          <span class="tiny muted">${next.length} ahead</span>
+    return `<section class="card bills-board" aria-label="Recurring bills">
+      <div class="bills-board__head">
+        <div class="segmented" role="group" aria-label="Filter bills">
+          <button type="button" data-bill-filter="all" aria-pressed="${state.filter === 'all'}">All <span class="seg-count">${state.bills.length}</span></button>
+          <button type="button" data-bill-filter="overdue" aria-pressed="${state.filter === 'overdue'}">Overdue <span class="seg-count">${s.overdue.length}</span></button>
+          <button type="button" data-bill-filter="soon" aria-pressed="${state.filter === 'soon'}">Next 7 days <span class="seg-count">${s.week.length}</span></button>
+          <button type="button" data-bill-filter="later" aria-pressed="${state.filter === 'later'}">Later <span class="seg-count">${s.later.length}</span></button>
         </div>
-        <ul class="bill-next">
-          ${next
-            .map((b) => {
-              const due = relativeDue(b.nextDue, s.today);
-              return `<li>
-                <span class="bill-next__icon tone--${billKind(b.kind).tone}">${icon(b.icon || billKind(b.kind).icon, 15)}</span>
-                <span class="bill-next__body">
-                  <span class="bill-next__name">${esc(b.name)}</span>
-                  <span class="bill-next__when" data-tone="${due.tone}">${due.label}</span>
-                </span>
-                <span class="bill-next__amount">${money(b.amount, { cents: false })}</span>
-              </li>`;
-            })
-            .join('')}
-        </ul>
-        ${next.length ? '' : '<p class="tiny muted">Nothing due. Enjoy the quiet.</p>'}
-      </section>
-
-      <section class="rail-card card">
-        <div class="rail-card__head">
-          <span class="card-kicker">This month</span>
-          <span class="tiny muted">${ratio}% paid</span>
-        </div>
-        <div class="bill-month">
-          <div class="bill-month__row"><span>Paid so far</span><strong>${money(s.paidThisMonth)}</strong></div>
-          <div class="bill-month__row"><span>Still this month</span><strong>${money(s.stillThisMonth)}</strong></div>
-        </div>
-        <div class="bar" role="progressbar" aria-label="Bills paid this month" aria-valuenow="${ratio}" aria-valuemin="0" aria-valuemax="100">
-          <div class="bar__fill" style="--p:${ratio}"></div>
-        </div>
-        <p class="tiny muted">A payment writes the expense and rolls the next date forward.</p>
-      </section>
-
-      <section class="rail-card card rail-card--puffy rail-card--pip">
-        ${pip({ mood: 'happy', size: 64 })}
-        <div>
-          <span class="card-kicker">Puffy says</span>
-          <p class="rail-puffy rail-pip">${
-            s.overdue.length
-              ? `${s.overdue.length === 1 ? 'One bill has' : `${s.overdue.length} bills have`} slipped past. Pay ${s.overdue.length === 1 ? 'it' : 'them'} and the dates roll forward — no spiral.`
-              : 'Bills stop being surprises when you can see them coming. Nothing is chasing you today.'
-          }</p>
-        </div>
-      </section>
-    </aside>`;
+        <span class="bills-board__summary">${state.bills.length} recurring · ${money(s.monthNorm, { cents: false })}/mo avg</span>
+      </div>
+      ${
+        visible.length
+          ? visible
+              .map(
+                (sec) => `<div class="bill-section" aria-labelledby="bill-group-${sec.id}">
+                  <div class="bill-section__head">
+                    <h2 id="bill-group-${sec.id}">${sec.title} · ${sec.list.length}</h2>
+                    <span>${money(sum(sec.list))} total</span>
+                  </div>
+                  <ul class="bill-list">${sec.list.map((b) => billRow(b, s.today)).join('')}</ul>
+                </div>`
+              )
+              .join('')
+          : `<div class="bills-filter-empty">
+              ${icon(state.filter === 'overdue' ? 'check-circle' : 'calendar', 22)}
+              <p>${emptyMsg}</p>
+            </div>`
+      }
+    </section>`;
   }
 
   function paint() {
     const s = summary();
     root.innerHTML = `<div class="page bills-page">
-      ${pageHead({
-        eyebrow: 'The regulars',
-        title: 'Bills, held steady.',
-        sub: 'Rent, utilities, the small subscriptions. Pay once, keep the receipt, let the date roll forward.',
-        actions: `
-          <a class="btn btn--ghost" href="#/money">${icon('chart', 16)} View spending</a>
-          <button class="btn btn--primary" type="button" data-action="add-bill">${icon('plus', 16)} Add a bill</button>`,
-      })}
-      ${ledger(s)}
-      <div class="bills-layout">
-        <div class="bills-main">
-          ${state.bills.length ? groups(s) : emptyBills()}
-        </div>
-        ${rail(s)}
+      ${topBar()}
+      <div class="bills-stack">
+        ${kpiCards(s)}
+        ${billsBoard(s)}
       </div>
-    </div>`;
-  }
-
-  function emptyBills() {
-    return `<div class="card empty">
-      <h3>No regulars yet</h3>
-      <p>Add rent, a phone plan, anything that comes back around. Puffy keeps the dates.</p>
-      <button class="btn btn--primary" type="button" data-action="add-bill">${icon('plus', 15)} Add your first bill</button>
     </div>`;
   }
 
@@ -307,11 +282,11 @@ export default async function bills(root, ctx) {
     const defaultLead = Math.min(30, Math.max(0, Number(ctx.getProfile()?.remindDaysBefore ?? 3)));
     const lead = Math.min(30, Math.max(0, Number(bill?.remindDaysBefore ?? defaultLead)));
     const sheet = openSheet({
-      eyebrow: isEdit ? 'Edit a regular' : 'A new regular',
-      title: isEdit ? 'Change a bill.' : 'Add a bill.',
+      eyebrow: '',
+      title: isEdit ? 'Edit bill' : 'Add bill',
       subtitle: isEdit
-        ? 'Small edits are allowed. Payment history stays untouched.'
-        : 'One date, one amount, and it remembers itself from there.',
+        ? 'Update amount, billing cycle, or reminder lead time.'
+        : 'Set the amount, billing cycle, and next due date.',
       body: `<form id="bill-form" novalidate>
         <div class="field">
           <label for="bill-name">Name</label>
@@ -445,9 +420,9 @@ export default async function bills(root, ctx) {
   function openPayment(bill) {
     const paidDefault = todayISO();
     const sheet = openSheet({
-      eyebrow: 'Record a payment',
-      title: `${esc(bill.name)} — $${Number(bill.amount).toFixed(2)}`,
-      subtitle: `Next due ${formatDate(bill.nextDue, 'medium')}. Paying early rolls the date forward from there.`,
+      eyebrow: '',
+      title: `Record payment · ${esc(bill.name)}`,
+      subtitle: `${money(bill.amount)} · Due ${formatDate(bill.nextDue, 'medium')}`,
       body: `<form id="pay-form">
         <div class="field">
           <label for="pay-date">Date paid</label>
@@ -476,7 +451,7 @@ export default async function bills(root, ctx) {
       try {
         const result = await markBillPaid(bill.id, dateInput.value || todayISO());
         sheet.close();
-        toast(`${bill.name} paid. Next due ${formatDate(result.bill.nextDue, 'short')}.`);
+        toast(`${bill.name} paid. Next due ${formatDate(result.bill.nextDue, 'medium')}.`);
         await refresh();
       } catch (err) {
         console.error(err);
@@ -488,15 +463,15 @@ export default async function bills(root, ctx) {
   async function openHistory(bill) {
     const payments = await getPayments(bill.id);
     const sheet = openSheet({
-      eyebrow: 'Paid, on the record',
-      title: `${esc(bill.name)} history`,
-      subtitle: `${payments.length} payment${payments.length === 1 ? '' : 's'} · ${formatDate(bill.nextDue, 'medium')} is next.`,
+      eyebrow: '',
+      title: `${esc(bill.name)} · Payment history`,
+      subtitle: `${payments.length} payment${payments.length === 1 ? '' : 's'} · Next due ${formatDate(bill.nextDue, 'medium')}`,
       body: payments.length
         ? `<ul class="pay-history">
             ${payments
               .map(
                 (p) => `<li>
-                  <span class="pay-history__date">${formatDate(p.date, 'long')}</span>
+                  <span class="pay-history__date">${formatDate(p.date, 'long-year')}</span>
                   <span class="pay-history__amount">${money(p.amount)}</span>
                 </li>`
               )
@@ -517,6 +492,12 @@ export default async function bills(root, ctx) {
   }
 
   async function onClick(event) {
+    const filterBtn = event.target.closest('[data-bill-filter]');
+    if (filterBtn) {
+      state.filter = filterBtn.dataset.billFilter;
+      paint();
+      return;
+    }
     const actionEl = event.target.closest('[data-action]');
     if (!actionEl) return;
     const action = actionEl.dataset.action;
