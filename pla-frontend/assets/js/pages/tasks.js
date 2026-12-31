@@ -1,7 +1,6 @@
 import { icon } from '../icons.js';
-import { pageHead, ring, bar, emptyState } from '../ui/widgets.js';
+import { bar, emptyState } from '../ui/widgets.js';
 import { emptyTasks } from '../illustrations.js';
-import { pip } from '../mascot.js';
 import { openSheet, confirmSheet } from '../ui/sheet.js';
 import { toast } from '../ui/toast.js';
 import {
@@ -33,13 +32,13 @@ import { scoreTask } from '../planner.js';
 
 const FILTERS = [
   { id: 'all', label: 'All' },
-  { id: 'today', label: 'Today' },
   { id: 'overdue', label: 'Overdue' },
-  { id: 'done', label: 'Done' },
+  { id: 'today', label: 'Due today' },
+  { id: 'done', label: 'Completed' },
 ];
 
 const SORTS = [
-  { id: 'puffy', label: 'Puffy’s order' },
+  { id: 'puffy', label: 'Priority score' },
   { id: 'manual', label: 'My order' },
   { id: 'due', label: 'Deadline' },
   { id: 'priority', label: 'Priority' },
@@ -94,85 +93,102 @@ function stats(tasks = state.tasks.map((t) => decorate(t))) {
     open: tasks.filter((t) => !t.done).length,
     overdue: tasks.filter((t) => t.overdue).length,
     dueToday: tasks.filter((t) => t.dueToday).length,
+    doneTotal: tasks.filter((t) => t.done).length,
     doneWeek: tasks.filter(
       (t) => t.done && t.completedAt && new Date(t.completedAt) >= weekAgo
     ).length,
     doneToday: tasks.filter((t) => t.done && (t.completedAt || '').startsWith(today())).length,
+    openMinutes: tasks
+      .filter((t) => !t.done)
+      .reduce((sum, t) => sum + (Number(t.estimate) || 30), 0),
   };
 }
 
 /* ------------------------------------------------------------------ markup */
 
-function ledgerMarkup() {
-  const s = stats();
-  const cells = [
-    { label: 'Open', value: s.open, note: 'on the list', tone: 'accent' },
-    { label: 'Overdue', value: s.overdue, note: s.overdue ? 'needs the red pencil' : 'nothing slipped', tone: 'danger' },
-    { label: 'Due today', value: s.dueToday, note: s.dueToday ? 'within reach' : 'a clear page', tone: 'ochre' },
-    { label: 'Done this week', value: s.doneWeek, note: 'quiet progress', tone: 'sage' },
-  ];
-  return cells
-    .map(
-      (c) => `<div class="ledger-cell" data-ledger-cell="${c.tone}">
-        <span class="ledger-cell__label"><span class="pill-dot ${c.value ? '' : 'pill-dot--hollow'}" aria-hidden="true"></span>${c.label}</span>
-        <strong class="ledger-cell__value">${c.value}</strong>
-        <span class="ledger-cell__note">${c.note}</span>
-      </div>`
-    )
-    .join('');
-}
-
 function filtersMarkup() {
-  return `<div class="segmented task-filters" role="group" aria-label="Filter tasks">
+  return `<div class="task-tabs" role="group" aria-label="Filter tasks">
     ${FILTERS.map(
-      (f) => `<button type="button" data-filter="${f.id}" aria-pressed="${f.id === state.filter}">
-        ${f.label} <span class="seg-count" data-count="${f.id}">0</span>
+      (f) => `<button type="button" class="task-tab" data-filter="${f.id}" aria-pressed="${f.id === state.filter}">
+        <span class="task-tab__label">${f.label}</span>
+        <span class="task-tab__count" data-count="${f.id}">0</span>
       </button>`
     ).join('')}
   </div>`;
 }
 
-function catsMarkup() {
+function catsMarkup(decorated = state.tasks.map((t) => decorate(t))) {
+  let pool = decorated.filter((t) => !t.done);
+  if (state.filter === 'overdue') {
+    pool = decorated.filter((t) => t.overdue);
+  } else if (state.filter === 'today') {
+    pool = decorated.filter((t) => t.dueToday);
+  } else if (state.filter === 'done') {
+    pool = decorated.filter((t) => t.done);
+  }
+
   const counts = {};
-  state.tasks
-    .filter((t) => !t.done)
-    .forEach((t) => {
-      counts[t.category] = (counts[t.category] || 0) + 1;
-    });
-  return `<button type="button" class="chip chip--sm" data-cat="all" aria-pressed="${state.category === 'all'}">All areas</button>
-    ${TASK_CATEGORIES.filter((c) => counts[c.id]).map(
-      (c) => `<button type="button" class="chip chip--sm" data-cat="${c.id}" aria-pressed="${state.category === c.id}">
-        ${icon(c.icon, 13)} ${c.label} <span class="chip__count">${counts[c.id]}</span>
-      </button>`
-    ).join('')}`;
+  pool.forEach((t) => {
+    counts[t.category] = (counts[t.category] || 0) + 1;
+  });
+  const allCount = pool.length;
+
+  return `<div class="tasks-areas__head">
+    <span class="tasks-areas__title">Areas</span>
+    ${
+      state.category !== 'all'
+        ? `<button type="button" class="tasks-areas__clear" data-cat="all">Reset</button>`
+        : ''
+    }
+  </div>
+  <div class="tasks-areas__list" role="group" aria-label="Task areas">
+    <button type="button" class="area-label" data-cat="all" aria-pressed="${state.category === 'all'}">
+      <span class="area-label__name">All areas</span>
+      <span class="area-label__count${allCount === 0 ? ' is-zero' : ''}">${allCount}</span>
+    </button>
+    ${TASK_CATEGORIES.map((c) => {
+      const n = counts[c.id] || 0;
+      return `<button type="button" class="area-label" data-cat="${c.id}" aria-pressed="${state.category === c.id}">
+        <span class="area-label__name">${c.label}</span>
+        <span class="area-label__count${n === 0 ? ' is-zero' : ''}">${n}</span>
+      </button>`;
+    }).join('')}
+  </div>`;
 }
 
 function taskRowMarkup(task, index, length) {
   const expanded = state.expanded.has(task.id);
   const history = task.history || [];
-  const hasDetail = Boolean(task.notes) || task.subs.length > 0 || history.length > 0;
-  const manual = state.sort === 'manual';
+  const hasDetail = !task.done || Boolean(task.notes) || task.subs.length > 0 || history.length > 0;
+  const canDrag = state.sort === 'manual' && !task.done;
   const subLine = task.subs.length
     ? `${task.doneSubs}/${task.subs.length} steps`
     : '';
   const pctOf = (value) => `${Math.round((Number(value) || 0) * 100)}%`;
+  const dueLabel = !task.due
+    ? 'No deadline'
+    : task.rel.tone === 'later'
+      ? `Due ${formatDate(task.due, 'medium')}`
+      : `${task.rel.label} · ${formatDate(task.due, 'medium')}`;
 
   return `<li class="task-row ${task.done ? 'is-done' : ''} ${task.overdue ? 'is-overdue' : ''}"
-      data-id="${task.id}" ${manual && !task.done ? 'draggable="true"' : ''}>
-    <span class="task-grip" ${manual ? '' : 'hidden'} aria-hidden="true">${icon('grip', 16)}</span>
+      data-id="${task.id}" ${canDrag ? 'draggable="true"' : ''}>
+    <span class="task-grip" ${canDrag ? '' : 'hidden'} aria-hidden="true">${icon('grip', 16)}</span>
     <button class="task-check" type="button" role="checkbox" aria-checked="${task.done}"
       data-check aria-label="${task.done ? 'Mark not done' : 'Mark done'}: ${esc(task.title)}">
       ${task.done ? icon('check', 13) : ''}
     </button>
     <div class="task-body">
-      <button type="button" class="task-title" data-edit>${esc(task.title)}</button>
-      <div class="task-meta">
-        <span class="task-cat tone--${task.cat.tone}">${icon(task.cat.icon, 12)} ${task.cat.label}</span>
-        ${task.due ? `<span class="task-due" data-tone="${task.rel.tone}">${icon('calendar', 12)} ${task.rel.label}</span>` : '<span class="task-due" data-tone="none">No deadline</span>'}
-        <span class="task-est">${icon('clock', 12)} ${minutesLabel(task.estimate)}</span>
-        ${task.priority === 'high' && !task.done ? `<span class="task-flag">${icon('flag', 12)} High</span>` : ''}
-        ${task.done ? '' : `<span class="task-priority-score" title="Puffy’s score ${task.score.toFixed(2)} — urgency ${pctOf(task.urgency)}, importance ${pctOf(task.importance)}, fit ${pctOf(task.effort)}">${icon('sparkles', 12)} ${task.score.toFixed(2)}</span>`}
-        ${task.done && task.completedAt ? `<span class="task-done-at">Completed ${relativeDone(task.completedAt)}</span>` : ''}
+      <div class="task-main-line">
+        <div class="task-title-wrap">
+          <button type="button" class="task-title" data-edit>${esc(task.title)}</button>
+          ${task.priority === 'high' && !task.done ? `<span class="task-flag">${icon('flag', 12)} High</span>` : ''}
+        </div>
+        <div class="task-meta">
+          <span class="task-due" data-tone="${task.due ? task.rel.tone : 'none'}">${icon('calendar', 13)} ${dueLabel}</span>
+          <span class="task-est">${icon('clock', 13)} ${minutesLabel(task.estimate)}</span>
+          ${task.done && task.completedAt ? `<span class="task-done-at">Done ${relativeDone(task.completedAt)}</span>` : ''}
+        </div>
       </div>
       ${hasDetail ? `<button type="button" class="task-expand" data-expand aria-expanded="${expanded}">
         ${icon(expanded ? 'chevron-up' : 'chevron-down', 13)}
@@ -198,8 +214,8 @@ function taskRowMarkup(task, index, length) {
                 <div class="task-score-panel__head">
                   <span class="task-score-panel__value">${task.score.toFixed(2)}</span>
                   <span>
-                    <strong>Puffy’s score</strong>
-                    <small>Why this sits where it does today.</small>
+                    <strong>Priority score</strong>
+                    <small>Ranked by deadline urgency, priority, and duration fit.</small>
                   </span>
                 </div>
                 <div class="task-score-grid">
@@ -209,8 +225,8 @@ function taskRowMarkup(task, index, length) {
                   <span class="task-score-grid__label">Importance</span>
                   ${bar(task.importance * 100, { thin: true, label: 'Importance' })}
                   <strong>${pctOf(task.importance)}</strong>
-                  <span class="task-score-grid__label">Fits the day</span>
-                  ${bar(task.effort * 100, { thin: true, label: 'Effort fit' })}
+                  <span class="task-score-grid__label">Time fit</span>
+                  ${bar(task.effort * 100, { thin: true, label: 'Time fit' })}
                   <strong>${pctOf(task.effort)}</strong>
                 </div>
               </div>`
@@ -234,7 +250,7 @@ function taskRowMarkup(task, index, length) {
               </div>`
             : ''
         }
-        <button type="button" class="linkish" data-edit>Edit the details ${icon('arrow-right', 13)}</button>
+        <button type="button" class="btn btn--secondary task-edit-btn" data-edit>${icon('edit', 14)} Edit task</button>
       </div>
     </div>
     <details class="row-menu">
@@ -257,7 +273,7 @@ function relativeDone(iso) {
   if (days === 0) return 'today';
   if (days === -1) return 'yesterday';
   if (days > -7) return `${-days} days ago`;
-  return formatDate(iso.slice(0, 10), 'short');
+  return formatDate(iso.slice(0, 10), 'medium');
 }
 
 function visibleTasks(decorated = state.tasks.map((t) => decorate(t))) {
@@ -294,19 +310,18 @@ function groupFor(filtered) {
   const work = filtered.filter((t) => !t.done);
   const done = filtered.filter((t) => t.done);
   if (state.sort === 'puffy') {
-    // A flat ranked list: the point of the score is one order, not five buckets.
     return [
-      { id: 'puffy', title: 'Puffy’s order', note: 'by score, not by noise', items: work },
-      { id: 'done', title: 'Done', note: 'already carried', items: done, fold: true },
+      { id: 'puffy', title: 'Ranked by priority score', items: work },
+      { id: 'done', title: 'Completed', items: done, fold: true },
     ].filter((g) => g.items.length);
   }
   return [
-    { id: 'overdue', title: 'Overdue', note: 'the red pencil', items: work.filter((t) => t.overdue), urgent: true },
-    { id: 'today', title: 'Today', note: 'the page you are on', items: work.filter((t) => t.dueToday) },
-    { id: 'week', title: 'Next seven days', note: 'room to breathe', items: work.filter((t) => t.due && diffDays(today(), t.due) > 0 && diffDays(today(), t.due) <= 7) },
-    { id: 'later', title: 'Later', note: 'still on the map', items: work.filter((t) => t.due && diffDays(today(), t.due) > 7) },
-    { id: 'someday', title: 'Someday', note: 'no deadline, no guilt', items: work.filter((t) => !t.due) },
-    { id: 'done', title: 'Done', note: 'already carried', items: done, fold: true },
+    { id: 'overdue', title: 'Overdue', items: work.filter((t) => t.overdue), urgent: true },
+    { id: 'today', title: 'Due today', items: work.filter((t) => t.dueToday) },
+    { id: 'week', title: 'Next 7 days', items: work.filter((t) => t.due && diffDays(today(), t.due) > 0 && diffDays(today(), t.due) <= 7) },
+    { id: 'later', title: 'Upcoming later', items: work.filter((t) => t.due && diffDays(today(), t.due) > 7) },
+    { id: 'someday', title: 'No deadline', items: work.filter((t) => !t.due) },
+    { id: 'done', title: 'Completed', items: done, fold: true },
   ].filter((g) => g.items.length);
 }
 
@@ -314,9 +329,9 @@ function listMarkup() {
   if (!state.tasks.length) {
     return emptyState({
       illustration: emptyTasks(),
-      title: 'A blank page, in the good way.',
-      text: 'Add the first thing — even a small one. Puffy will fold it into the day.',
-      action: `<button class="btn btn--primary" type="button" data-new>${icon('plus', 16)} Add a task</button>`,
+      title: 'No tasks yet',
+      text: 'Add your first task above or use New task for deadlines and subtasks.',
+      action: `<button class="btn btn--primary" type="button" data-new>${icon('plus', 16)} New task</button>`,
     });
   }
 
@@ -324,22 +339,24 @@ function listMarkup() {
   const filtered = visibleTasks(decorated);
   if (!filtered.length) {
     const copy = {
-      today: 'Nothing due today. The page is yours.',
-      overdue: 'Nothing overdue. The red pencil stays in the drawer.',
-      done: 'Nothing finished yet. The first tick is the hardest.',
-      all: 'No tasks match this corner of the ledger.',
+      today: 'Nothing due today.',
+      overdue: 'No overdue tasks — everything is on schedule.',
+      done: 'No completed tasks yet.',
+      all: 'No tasks match the selected filters.',
     }[state.filter];
     return emptyState({
       illustration: emptyTasks(),
-      title: state.category !== 'all' ? 'Quiet in this area.' : 'Clear here.',
+      title: 'No matching tasks',
       text: copy,
-      action: `<button class="btn btn--secondary" type="button" data-reset-filters>Show everything</button>`,
+      action: `<button class="btn btn--secondary" type="button" data-reset-filters>Reset filters</button>`,
     });
   }
 
   const groups = groupFor(filtered);
   return groups
     .map((group) => {
+      const estTotal = group.items.reduce((sum, t) => sum + (Number(t.estimate) || 0), 0);
+      const rightNote = group.fold ? 'Completed items' : `${minutesLabel(estTotal)} est.`;
       const rows = group.items
         .map((task, i) => taskRowMarkup(task, i, group.items.length))
         .join('');
@@ -349,7 +366,7 @@ function listMarkup() {
             ${icon('chevron-right', 14)}
             <h2>${group.title}</h2>
             <span class="task-group__count">${group.items.length}</span>
-            <span class="task-group__note">${group.note}</span>
+            <span class="task-group__note">${rightNote}</span>
           </summary>
           <ul class="task-list">${rows}</ul>
         </details>`;
@@ -358,7 +375,7 @@ function listMarkup() {
         <div class="task-group__head">
           <h2>${group.title}</h2>
           <span class="task-group__count">${group.items.length}</span>
-          <span class="task-group__note">${group.note}</span>
+          <span class="task-group__note">${rightNote}</span>
         </div>
         <ul class="task-list">${rows}</ul>
       </section>`;
@@ -366,87 +383,42 @@ function listMarkup() {
     .join('');
 }
 
-function railMarkup() {
-  const decorated = state.tasks.map((t) => decorate(t));
-  const s = stats(decorated);
-  const target = s.doneToday + s.dueToday;
-  const pct = target ? Math.round((s.doneToday / target) * 100) : 0;
-
-  const openByCat = {};
-  decorated
-    .filter((t) => !t.done)
-    .forEach((t) => {
-      openByCat[t.category] = (openByCat[t.category] || 0) + 1;
-    });
-  const areas = Object.entries(openByCat)
-    .sort((a, b) => b[1] - a[1])
-    .slice(0, 5);
-  const maxArea = areas[0]?.[1] || 1;
-
-  const nudge = s.overdue
-    ? `Start with the smallest overdue thing. ${s.overdue === 1 ? 'It is' : `${s.overdue} are`} only loud until you begin.`
-    : s.dueToday
-      ? `${s.dueToday} ${s.dueToday === 1 ? 'thing is' : 'things are'} due today. Tick the shortest first — momentum is real.`
-      : s.open
-        ? 'Nothing is on fire. Pick the one you would be relieved to finish.'
-        : 'The list is empty. That is not laziness — that is a finished page.';
-
-  return `<section class="card rail-card rail-card--today">
-      <span class="card-kicker">Today’s page</span>
-      <div class="rail-today">
-        ${ring({ value: pct, size: 88, stroke: 6, label: `${s.doneToday}`, sub: 'done' })}
-        <div class="rail-today__text">
-          <strong>${s.dueToday ? `${Math.max(0, s.dueToday - s.doneToday)} left` : 'Nothing due'}</strong>
-          <p>${s.dueToday ? 'due today, plus anything you choose to pull forward.' : 'You can pull a later task into today, or leave the page alone.'}</p>
-        </div>
-      </div>
-      <a class="rail-link" href="#/planner">${icon('calendar', 15)} Fold these into a plan ${icon('arrow-right', 14)}</a>
-    </section>
-
-    <section class="card rail-card">
-      <span class="card-kicker">Where it sits</span>
-      <h2 class="rail-card__title">Open by area</h2>
-      ${areas.length
-        ? `<ul class="area-list">${areas
-            .map(
-              ([id, count]) => `<li>
-                <span class="area-list__label">${icon(categoryMeta(id).icon, 14)} ${esc(categoryMeta(id).label)}</span>
-                <span class="area-list__count">${count}</span>
-                ${bar((count / maxArea) * 100, { thin: true, label: `${categoryMeta(id).label}: ${count} open` })}
-              </li>`
-            )
-            .join('')}</ul>`
-        : '<p class="tiny muted">Nothing open. The ledger is balanced.</p>'}
-    </section>
-
-    <section class="card rail-card rail-card--puffy rail-card--pip">
-      ${pip({ mood: s.overdue ? 'worried' : s.dueToday ? 'thinking' : 'happy', size: 78 })}
-      <div>
-        <span class="card-kicker">Puffy says</span>
-        <p class="rail-puffy rail-pip">${nudge}</p>
-      </div>
-    </section>`;
-}
-
 function paint() {
   if (!rootEl) return;
-  const s = stats();
+  const decorated = state.tasks.map((t) => decorate(t));
+  const scoped = state.category === 'all'
+    ? decorated
+    : decorated.filter((t) => t.category === state.category);
+  const s = stats(scoped);
   const counts = {
-    all: state.tasks.length,
-    today: s.dueToday,
+    all: scoped.length,
     overdue: s.overdue,
-    done: state.tasks.filter((t) => t.done).length,
+    today: s.dueToday,
+    done: s.doneTotal,
   };
-  rootEl.querySelector('[data-ledger]').innerHTML = ledgerMarkup();
+  const workloadEl = rootEl.querySelector('[data-workload]');
+  if (workloadEl) {
+    const areaPrefix =
+      state.category !== 'all' ? `${categoryMeta(state.category).label} · ` : '';
+    workloadEl.textContent = s.open
+      ? `${areaPrefix}${s.open} open · ${minutesLabel(s.openMinutes)}`
+      : `${areaPrefix}All tasks cleared`;
+  }
   rootEl.querySelectorAll('[data-count]').forEach((el) => {
-    el.textContent = counts[el.dataset.count] ?? 0;
+    const id = el.dataset.count;
+    el.textContent = counts[id] ?? 0;
+    if (id === 'overdue') el.classList.toggle('is-alert', s.overdue > 0);
   });
-  rootEl.querySelectorAll('[data-filter]').forEach((el) => {
+  rootEl.querySelectorAll('.task-tab[data-filter]').forEach((el) => {
     el.setAttribute('aria-pressed', el.dataset.filter === state.filter);
   });
-  rootEl.querySelector('[data-cats]').innerHTML = catsMarkup();
+  rootEl.querySelector('[data-cats]').innerHTML = catsMarkup(decorated);
   rootEl.querySelector('[data-list]').innerHTML = listMarkup();
-  rootEl.querySelector('[data-rail]').innerHTML = railMarkup();
+  const quickInput = rootEl.querySelector('[data-quick-add] input');
+  const quickCat = rootEl.querySelector('[data-quick-cat]');
+  if (quickCat && state.category !== 'all' && !quickInput?.value.trim()) {
+    quickCat.value = state.category;
+  }
 }
 
 async function reload() {
@@ -468,11 +440,11 @@ function openEditor(task = null) {
   </div>`;
 
   const sheet = openSheet({
-    eyebrow: editing ? 'Edit task' : 'New task',
-    title: editing ? 'Change the shape of it.' : 'What needs carrying?',
+    eyebrow: '',
+    title: editing ? 'Edit task' : 'New task',
     subtitle: editing
-      ? 'Small edits are allowed. Nothing here is permanent.'
-      : 'A title is enough. The rest can wait until later.',
+      ? 'Update details, deadline, or steps.'
+      : 'Add a title and optional deadline, area, or steps.',
     body: `
       <form class="task-form" data-task-form novalidate>
         <div class="field">
@@ -499,10 +471,10 @@ function openEditor(task = null) {
           </div>
         </div>
         <div class="quick-row" data-due-quick-row>
-          <button type="button" class="chip chip--sm" data-due-quick="${today()}">Today</button>
-          <button type="button" class="chip chip--sm" data-due-quick="${addDays(today(), 1)}">Tomorrow</button>
-          <button type="button" class="chip chip--sm" data-due-quick="${addDays(today(), 7)}">In a week</button>
-          <button type="button" class="chip chip--sm" data-due-quick="">No date</button>
+          <button type="button" class="chip" data-due-quick="${today()}">Today</button>
+          <button type="button" class="chip" data-due-quick="${addDays(today(), 1)}">Tomorrow</button>
+          <button type="button" class="chip" data-due-quick="${addDays(today(), 7)}">In a week</button>
+          <button type="button" class="chip" data-due-quick="">No date</button>
         </div>
         <div class="field">
           <span class="field__label" id="priority-label">Priority</span>
@@ -513,7 +485,7 @@ function openEditor(task = null) {
               </button>`
             ).join('')}
           </div>
-          <p class="field__hint">Priority nudges the plan. It is not a moral judgement.</p>
+          <p class="field__hint">Higher priority ranks earlier in the daily planner.</p>
         </div>
         <div class="field">
           <label for="task-estimate">How long?</label>
@@ -524,7 +496,7 @@ function openEditor(task = null) {
           </div>
           <div class="quick-row">
             ${[15, 30, 45, 60, 90].map(
-              (m) => `<button type="button" class="chip chip--sm" data-est="${m}">${minutesLabel(m)}</button>`
+              (m) => `<button type="button" class="chip" data-est="${m}">${minutesLabel(m)}</button>`
             ).join('')}
           </div>
         </div>
@@ -733,51 +705,68 @@ async function removeTask(task) {
 export default async function tasks(root) {
   rootEl = root;
   root.innerHTML = `
-    <section class="tasks-page">
-      ${pageHead({
-        eyebrow: 'Everything you carry',
-        title: 'The list, <em>honestly</em>.',
-        sub: 'One page for work, home and the small things. Sorted by what actually needs you — not by noise.',
-        actions: `
-          <a class="btn btn--secondary" href="#/planner">${icon('calendar', 16)} Plan the day</a>
+    <section class="page tasks-page">
+      <h1 class="sr-only">Tasks</h1>
+      <header class="tasks-topbar">
+        <p class="tasks-topbar__sub">Capture tasks, filter by area, and focus on what needs attention first.</p>
+        <div class="tasks-topbar__actions">
+          <a class="btn btn--secondary" href="#/planner">${icon('calendar', 15)} Plan the day</a>
           <button class="btn btn--primary" type="button" data-new>${icon('plus', 16)} New task</button>
-        `,
-      })}
+        </div>
+      </header>
 
-      <div class="task-ledger" data-ledger role="group" aria-label="Task summary"></div>
-
-      <div class="tasks-layout">
-        <section class="tasks-main" aria-label="Task list">
+      <div class="tasks-stack">
+        <section class="card tasks-command" aria-label="Quick capture">
           <form class="quick-add" data-quick-add autocomplete="off">
-            <span class="quick-add__icon" aria-hidden="true">${icon('plus', 17)}</span>
+            <span class="quick-add__icon" aria-hidden="true">${icon('plus', 18)}</span>
             <input class="quick-add__input" type="text" name="title" aria-label="Quick add a task"
-              placeholder="Add a task — press Enter" />
-            <button class="btn btn--sm btn--accent-soft" type="submit">Add</button>
-          </form>
-
-          <div class="task-tools">
-            ${filtersMarkup()}
-            <label class="sort-wrap">
-              ${icon('filter', 14)}
-              <span class="sr-only">Sort tasks</span>
-              <select class="select select--sm" data-sort>
-                ${SORTS.map((s) => `<option value="${s.id}" ${s.id === state.sort ? 'selected' : ''}>${s.label}</option>`).join('')}
-              </select>
-              ${icon('chevron-down', 13)}
-            </label>
-          </div>
-
-          <div class="cat-chips" data-cats aria-label="Filter by area"></div>
-
-          <div data-list>
-            <div class="task-loading" aria-hidden="true">
-              ${Array.from({ length: 4 }, () => '<div class="skeleton task-skeleton"></div>').join('')}
+              placeholder="Quick-add a task and press Enter…" />
+            <div class="quick-add__controls">
+              <div class="select-wrap quick-add__select">
+                <select class="select select--sm" name="category" data-quick-cat aria-label="Task area">
+                  ${TASK_CATEGORIES.map((c) => `<option value="${c.id}" ${c.id === 'personal' ? 'selected' : ''}>${c.label}</option>`).join('')}
+                </select>
+                ${icon('chevron-down', 13)}
+              </div>
+              <div class="select-wrap quick-add__select">
+                <select class="select select--sm" name="duePreset" data-quick-due aria-label="Due date">
+                  <option value="">No deadline</option>
+                  <option value="today">Due today</option>
+                  <option value="tomorrow">Tomorrow</option>
+                  <option value="week">In 7 days</option>
+                </select>
+                ${icon('chevron-down', 13)}
+              </div>
+              <button class="btn btn--primary quick-add__submit" type="submit">Add task</button>
             </div>
-          </div>
-          <p class="swipe-hint">${icon('arrow-left', 13)} Swipe a task left to finish it. Or use the circle.</p>
+          </form>
         </section>
 
-        <aside class="tasks-rail" data-rail aria-label="Task overview"></aside>
+        <div class="tasks-workspace">
+          <section class="card tasks-board" aria-label="Task list">
+            <div class="tasks-board__head">
+              ${filtersMarkup()}
+              <div class="tasks-board__tools">
+                <span class="tasks-board__workload" data-workload></span>
+                <label class="sort-wrap tasks-sort">
+                  ${icon('filter', 14)}
+                  <span class="sr-only">Sort tasks</span>
+                  <select class="select select--sm" data-sort>
+                    ${SORTS.map((s) => `<option value="${s.id}" ${s.id === state.sort ? 'selected' : ''}>${s.label}</option>`).join('')}
+                  </select>
+                  ${icon('chevron-down', 13)}
+                </label>
+              </div>
+            </div>
+            <div class="tasks-board__list" data-list>
+              <div class="task-loading" aria-hidden="true">
+                ${Array.from({ length: 4 }, () => '<div class="skeleton task-skeleton"></div>').join('')}
+              </div>
+            </div>
+            <p class="swipe-hint">${icon('arrow-left', 13)} Swipe a task left to mark it complete.</p>
+          </section>
+          <aside class="tasks-areas" data-cats aria-label="Filter by area"></aside>
+        </div>
       </div>
     </section>
   `;
@@ -878,19 +867,32 @@ export default async function tasks(root) {
 
   root.querySelector('[data-quick-add]').addEventListener('submit', async (e) => {
     e.preventDefault();
-    const input = e.currentTarget.querySelector('input');
+    const form = e.currentTarget;
+    const input = form.querySelector('input[name="title"]');
     const title = input.value.trim();
     if (!title) {
       input.focus();
       return;
     }
+    const categoryEl = form.querySelector('[data-quick-cat]');
+    const dueEl = form.querySelector('[data-quick-due]');
+    const preset = dueEl?.value || '';
     const due =
-      state.filter === 'today' ? today() : state.filter === 'overdue' ? addDays(today(), -1) : null;
+      preset === 'today'
+        ? today()
+        : preset === 'tomorrow'
+          ? addDays(today(), 1)
+          : preset === 'week'
+            ? addDays(today(), 7)
+            : state.filter === 'today'
+              ? today()
+              : null;
     input.value = '';
+    if (dueEl) dueEl.value = '';
     try {
       await saveTask({
         title,
-        category: state.category !== 'all' ? state.category : 'personal',
+        category: categoryEl?.value || (state.category !== 'all' ? state.category : 'personal'),
         priority: 'medium',
         due,
         estimate: 30,
