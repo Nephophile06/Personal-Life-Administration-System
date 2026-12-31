@@ -164,7 +164,7 @@ function shellMarkup() {
         <span>Puffy</span>
       </a>
       <div class="topbar__date">
-        ${icon('calendar', 15)}
+        ${icon('calendar', 17)}
         <span>${formatDate(todayISO(), 'weekday-long')}</span>
         <strong>· ${formatDate(todayISO(), 'medium')}</strong>
       </div>
@@ -172,15 +172,11 @@ function shellMarkup() {
       <div class="topbar__spacer"></div>
       <div class="topbar__actions">
         <button class="icon-btn" type="button" data-theme-toggle aria-label="Change theme" title="Change theme">
-          ${icon('auto', 19)}
+          ${icon('auto', 22)}
         </button>
         <a class="icon-btn" href="#/notifications" aria-label="Notifications" title="Notifications" style="position:relative">
-          ${icon('bell', 19)}
+          ${icon('bell', 22)}
           <span class="tab__dot hidden" data-notif-dot aria-hidden="true"></span>
-        </a>
-        <span class="topbar__divider" aria-hidden="true"></span>
-        <a class="icon-btn" href="#/settings" aria-label="Profile and settings" title="Profile">
-          <span class="avatar avatar--sm" data-avatar aria-hidden="true">${initials(profile.name)}</span>
         </a>
       </div>
     </header>
@@ -223,7 +219,7 @@ function paintThemeButton() {
   if (!btn) return;
   const pref = getThemePref();
   const label = THEME_LABEL[pref] || 'System';
-  btn.innerHTML = icon(pref === 'auto' ? 'auto' : pref === 'dark' ? 'moon' : 'sun', 19);
+  btn.innerHTML = icon(pref === 'auto' ? 'auto' : pref === 'dark' ? 'moon' : 'sun', 22);
   btn.setAttribute('aria-label', `Theme: ${label}. Change theme`);
   btn.title = `Theme: ${label}`;
   btn.setAttribute('data-pref', pref);

@@ -67,7 +67,7 @@ export function applyTheme(pref = getThemePref(), { persist = true } = {}) {
   if (persist) localStorage.setItem(THEME_KEY, pref);
 
   const meta = document.querySelector('meta[name="theme-color"]');
-  if (meta) meta.setAttribute('content', theme === 'dark' ? '#181512' : '#f5f1ec');
+  if (meta) meta.setAttribute('content', theme === 'dark' ? '#12100e' : '#f5f1ec');
 
   listeners.forEach((fn) => fn({ theme, pref }));
   return theme;
@@ -78,7 +78,7 @@ export function applyAccent(id = getAccent()) {
   document.documentElement.dataset.accent = next;
   localStorage.setItem(ACCENT_KEY, next);
   const meta = document.querySelector('meta[name="theme-color"]');
-  if (meta) meta.setAttribute('content', getTheme() === 'dark' ? '#181512' : '#f5f1ec');
+  if (meta) meta.setAttribute('content', getTheme() === 'dark' ? '#12100e' : '#f5f1ec');
   listeners.forEach((fn) => fn({ accent: next }));
   return next;
 }

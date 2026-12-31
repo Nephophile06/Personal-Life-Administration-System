@@ -46,27 +46,40 @@ const MOODS = [
   { level: 5, key: 'great', label: 'Great' },
 ];
 
-const MOUTHS = {
-  1: '<path d="M11 21.5c2.8-3 7.2-3 10 0"/>',
-  2: '<path d="M11.4 20.8c2.6-2 6.6-2 9.2 0"/>',
-  3: '<path d="M11.5 20.6h9"/>',
-  4: '<path d="M11 19c2.8 3.2 7.2 3.2 10 0"/>',
-  5: '<path d="M10.6 18.6c3 4.4 7.8 4.4 10.8 0z" fill="currentColor" stroke="none"/>',
+const FACE_ART = {
+  1: `<path d="M9.8 13.6 Q12 11.8 14.2 12.6" stroke-width="1.5"/>
+    <path d="M26.2 13.6 Q24 11.8 21.8 12.6" stroke-width="1.5"/>
+    <path d="M10.4 16.5 Q12.3 18.2 14.2 16.5" stroke-width="1.6"/>
+    <path d="M21.8 16.5 Q23.7 18.2 25.6 16.5" stroke-width="1.6"/>
+    <path d="M24.6 18.8c0.8 1.2 1.2 1.9 1.2 2.4a1.2 1.2 0 1 1-2.4 0c0-0.5 0.4-1.2 1.2-2.4Z" fill="currentColor" stroke="none" opacity="0.38"/>
+    <path d="M13.2 25.2 Q18 21.6 22.8 25.2" stroke-width="1.75"/>`,
+  2: `<path d="M10.2 13.5 Q12.4 12.5 14.5 13.1" stroke-width="1.45"/>
+    <path d="M25.8 13.5 Q23.6 12.5 21.5 13.1" stroke-width="1.45"/>
+    <circle cx="12.6" cy="16.4" r="1.45" fill="currentColor" stroke="none"/>
+    <circle cx="23.4" cy="16.4" r="1.45" fill="currentColor" stroke="none"/>
+    <path d="M13.8 24.4 Q18 22.2 22.2 24.4" stroke-width="1.7"/>`,
+  3: `<circle cx="12.8" cy="16.2" r="1.55" fill="currentColor" stroke="none"/>
+    <circle cx="23.2" cy="16.2" r="1.55" fill="currentColor" stroke="none"/>
+    <ellipse cx="9.6" cy="20.4" rx="2.1" ry="1.2" fill="currentColor" stroke="none" opacity="0.14"/>
+    <ellipse cx="26.4" cy="20.4" rx="2.1" ry="1.2" fill="currentColor" stroke="none" opacity="0.14"/>
+    <path d="M13.6 23.2 Q18 24 22.4 23.2" stroke-width="1.7"/>`,
+  4: `<circle cx="12.6" cy="15.8" r="1.6" fill="currentColor" stroke="none"/>
+    <circle cx="23.4" cy="15.8" r="1.6" fill="currentColor" stroke="none"/>
+    <ellipse cx="9.4" cy="20.2" rx="2.4" ry="1.35" fill="currentColor" stroke="none" opacity="0.16"/>
+    <ellipse cx="26.6" cy="20.2" rx="2.4" ry="1.35" fill="currentColor" stroke="none" opacity="0.16"/>
+    <path d="M12.6 21.8 Q18 26.4 23.4 21.8" stroke-width="1.75"/>`,
+  5: `<path d="M10.2 16.6 Q12.6 13.4 15 16.6" stroke-width="1.8"/>
+    <path d="M21 16.6 Q23.4 13.4 25.8 16.6" stroke-width="1.8"/>
+    <ellipse cx="9.2" cy="20.4" rx="2.5" ry="1.4" fill="currentColor" stroke="none" opacity="0.18"/>
+    <ellipse cx="26.8" cy="20.4" rx="2.5" ry="1.4" fill="currentColor" stroke="none" opacity="0.18"/>
+    <path d="M12 21.2 Q18 27.6 24 21.2 Q18 22.4 12 21.2 Z" fill="currentColor" fill-opacity="0.16" stroke-width="1.7"/>`,
 };
 
-const EYES = {
-  1: '<path d="M10 13.2 14 15M22 13.2 18 15"/><path d="M11.2 17.8c.7 1 1.8 1 2.5 0M18.3 17.8c.7 1 1.8 1 2.5 0"/>',
-  2: '<path d="M8.8 13.6 13 15M23.2 13.6 19 15"/><circle cx="11.8" cy="16.8" r=".9" fill="currentColor" stroke="none"/><circle cx="20.2" cy="16.8" r=".9" fill="currentColor" stroke="none"/>',
-  3: '<circle cx="11.8" cy="16.6" r="1" fill="currentColor" stroke="none"/><circle cx="20.2" cy="16.6" r="1" fill="currentColor" stroke="none"/>',
-  4: '<circle cx="11.8" cy="16.4" r="1" fill="currentColor" stroke="none"/><circle cx="20.2" cy="16.4" r="1" fill="currentColor" stroke="none"/>',
-  5: '<path d="M9.2 17c1.6-1.8 3.8-1.8 5.4 0M17.4 17c1.6-1.8 3.8-1.8 5.4 0"/>',
-};
-
-export function moodFace(level = 3, size = 30) {
-  return `<svg width="${size}" height="${size}" viewBox="0 0 32 32" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false">
-    <circle cx="16" cy="16" r="13"/>
-    ${EYES[level] || EYES[3]}
-    ${MOUTHS[level] || MOUTHS[3]}
+export function moodFace(level = 3, size = 36) {
+  const n = [1, 2, 3, 4, 5].includes(Number(level)) ? Number(level) : 3;
+  return `<svg class="mood-svg mood-svg--${n}" width="${size}" height="${size}" viewBox="0 0 36 36" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false">
+    <circle class="mood-svg__disc" cx="18" cy="18" r="15.5"/>
+    ${FACE_ART[n]}
   </svg>`;
 }
 
@@ -74,8 +87,8 @@ export function moodPicker(selected = null, { withLabels = true, name = 'mood', 
   return `<div class="moods" role="group" aria-label="How are you feeling?">
     ${MOODS.map(
       (m) => `<div class="mood-choice">
-        <button type="button" class="mood" ${attr}="${m.level}" aria-pressed="${selected === m.level}" aria-label="${m.label}" title="${m.label}">
-          ${moodFace(m.level)}
+        <button type="button" class="mood" data-mood-level="${m.level}" ${attr}="${m.level}" aria-pressed="${selected === m.level}" aria-label="${m.label}" title="${m.label}">
+          ${moodFace(m.level, 44)}
         </button>
         ${withLabels ? `<span class="mood-label">${m.label}</span>` : ''}
       </div>`
