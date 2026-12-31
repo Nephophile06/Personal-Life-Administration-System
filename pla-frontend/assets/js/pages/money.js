@@ -21,11 +21,9 @@ import {
   shiftMonth,
   todayISO,
 } from '../ui/format.js';
-import { pageHead } from '../ui/widgets.js';
 import { icon } from '../icons.js';
 import { openSheet, confirmSheet } from '../ui/sheet.js';
 import { toast, toastError } from '../ui/toast.js';
-import { pip } from '../mascot.js';
 import { onThemeChange } from '../theme.js';
 import {
   loadChartJS,
@@ -111,8 +109,7 @@ export default async function moneyPage(root, ctx) {
     } catch (err) {
       console.error(err);
       root.innerHTML = `<div class="page"><div class="card card--pad-lg">
-        <span class="eyebrow">Where it goes</span>
-        <h2 style="margin:10px 0 8px">This month didn’t load.</h2>
+        <h2 style="margin:0 0 8px">Expenses &amp; budgets didn’t load.</h2>
         <p class="muted small">The local ledger could not be read. Nothing has been lost — try reloading.</p>
         <button class="btn btn--primary" type="button" style="margin-top:16px" data-reload>Reload the page</button>
       </div></div>`;
@@ -122,41 +119,126 @@ export default async function moneyPage(root, ctx) {
     }
   }
 
-  function ledger(overview) {
-    const { totals, rows, income } = overview;
+  function topBar(parts) {
+    return `<h1 class="sr-only">Expenses &amp; budgets</h1>
+    <header class="money-topbar">
+      <p class="money-topbar__sub">Monthly spending, income, and category limits in one clear ledger.</p>
+      <div class="money-topbar__actions">
+        ${isCurrentMonth() ? '' : '<button class="btn btn--soft btn--sm money-reset" type="button" data-action="this-month">This month</button>'}
+        <div class="money-stepper" role="group" aria-label="Choose a month">
+          <button class="money-stepper__btn" type="button" data-action="prev-month" aria-label="Previous month">${icon('chevron-left', 16)}</button>
+          <span class="money-stepper__label" aria-live="polite">${parts.month} ${parts.year}</span>
+          <button class="money-stepper__btn" type="button" data-action="next-month" aria-label="Next month" ${isCurrentMonth() ? 'disabled' : ''}>${icon('chevron-right', 16)}</button>
+        </div>
+        <button class="btn btn--secondary money-add-income" type="button" data-action="add-income">${icon('arrow-down', 15)} Add income</button>
+        <button class="btn btn--primary" type="button" data-action="add-expense">${icon('plus', 16)} Add expense</button>
+      </div>
+    </header>`;
+  }
+
+  function overviewSplit(overview) {
+    const { totals, rows = [], income = [], expenses = [] } = overview;
     const net = totals.net;
-    const risky = rows.filter((r) => r.percent >= 80);
     const over = rows.filter((r) => r.percent >= 100);
-    return `<section class="ledger money-ledger" aria-label="Month summary">
-      <div class="ledger-cell" data-ledger-cell="accent">
-        <span class="ledger-cell__label"><span class="pill-dot"></span>Spent</span>
-        <strong class="ledger-cell__value">${money(totals.spent, { cents: false })}</strong>
-        <span class="ledger-cell__note">${
-          totals.budget ? `of ${money(totals.budget, { cents: false })} budgeted` : 'no budgets set yet'
-        }</span>
+    const near = rows.filter((r) => r.percent >= 80 && r.percent < 100);
+    const healthy = rows.filter((r) => r.percent < 80);
+    const canAddBudget = EXPENSE_CATEGORIES.some((c) => !rows.some((r) => r.category === c.id));
+    const label = monthLabel(state.month);
+
+    const netTone = net < 0 ? 'danger' : net > 0 ? 'sage' : 'neutral';
+    const netPill =
+      net > 0
+        ? `+${money(net, { cents: false })} net`
+        : net < 0
+          ? `−${money(Math.abs(net), { cents: false })} net`
+          : 'Net $0';
+
+    const flowBase = Math.max(totals.income, totals.spent, 1);
+    const spentShare = totals.spent ? Math.min(100, Math.round((totals.spent / flowBase) * 100)) : 0;
+    const flowCaption =
+      totals.income > 0
+        ? `${Math.round((totals.spent / totals.income) * 100)}% of monthly income spent`
+        : totals.spent > 0
+          ? 'Log income to compare inflow against spending'
+          : 'No inflow or outflow recorded yet this month';
+
+    const pulseLevel = over.length ? 'over' : near.length ? 'warn' : 'ok';
+    const pulseStatus = !rows.length
+      ? 'No limits set'
+      : over.length
+        ? `${over.length} over limit`
+        : near.length
+          ? `${near.length} near 80%`
+          : 'On track';
+
+    return `<section class="money-overview" aria-label="Monthly financial summary">
+      <div class="card money-cashflow">
+        <div class="money-cashflow__head">
+          <span class="money-card-tag">${esc(label)} cashflow</span>
+          <span class="money-net-pill" data-tone="${netTone}">${netPill}</span>
+        </div>
+        <div class="money-cashflow__main">
+          <div class="money-cashflow__primary">
+            <span class="money-stat-caption">Total spent</span>
+            <strong class="money-cashflow__spent">${money(totals.spent, { cents: false })}</strong>
+            <span class="money-stat-sub">${expenses.length} expense${expenses.length === 1 ? '' : 's'} logged</span>
+          </div>
+          <div class="money-cashflow__side">
+            <div class="money-cashflow__mini">
+              <span class="money-stat-caption"><span class="pill-dot pill-dot--sage"></span>Income</span>
+              <strong class="money-cashflow__num">${money(totals.income, { cents: false })}</strong>
+              <span class="money-stat-sub">${income.length} deposit${income.length === 1 ? '' : 's'}</span>
+            </div>
+            <div class="money-cashflow__mini">
+              <span class="money-stat-caption"><span class="pill-dot pill-dot--${net < 0 ? 'danger' : 'accent'}"></span>Balance</span>
+              <strong class="money-cashflow__num">${net < 0 ? '−' : ''}${money(Math.abs(net), { cents: false })}</strong>
+              <span class="money-stat-sub">${net < 0 ? 'above income' : 'after spending'}</span>
+            </div>
+          </div>
+        </div>
+        <div class="money-cashflow__meter">
+          <div class="money-flow-track${totals.income > 0 ? ' has-income' : ''}" aria-hidden="true">
+            <span class="money-flow-fill${net < 0 ? ' is-over' : ''}" style="width:${spentShare}%"></span>
+          </div>
+          <span class="money-flow-note">${flowCaption}</span>
+        </div>
       </div>
-      <div class="ledger-cell" data-ledger-cell="sage">
-        <span class="ledger-cell__label"><span class="pill-dot"></span>Income</span>
-        <strong class="ledger-cell__value">${money(totals.income, { cents: false })}</strong>
-        <span class="ledger-cell__note">${income.length} deposit${income.length === 1 ? '' : 's'} this month</span>
-      </div>
-      <div class="ledger-cell" data-ledger-cell="${net < 0 ? 'danger' : 'ochre'}">
-        <span class="ledger-cell__label"><span class="pill-dot"></span>Net</span>
-        <strong class="ledger-cell__value">${net < 0 ? '−' : ''}${money(Math.abs(net), { cents: false })}</strong>
-        <span class="ledger-cell__note">${net < 0 ? 'more out than in' : 'left after spending'}</span>
-      </div>
-      <div class="ledger-cell" data-ledger-cell="${over.length ? 'danger' : risky.length ? 'ochre' : 'sage'}">
-        <span class="ledger-cell__label"><span class="pill-dot"></span>Budget used</span>
-        <strong class="ledger-cell__value">${totals.percent}%</strong>
-        <span class="ledger-cell__note">${
-          over.length
-            ? `${over.length} over · ${risky.length ? `${risky.length} need a look` : 'no lecture'}`
-            : risky.length
-              ? `${risky.length} close to the line`
-              : rows.length
-                ? 'all categories breathing'
-                : 'add a budget to begin'
-        }</span>
+
+      <div class="card money-pulse">
+        <div class="money-pulse__head">
+          <span class="money-card-tag">Budget pulse</span>
+          <span class="money-pulse__badge" data-level="${rows.length ? pulseLevel : 'none'}">${pulseStatus}</span>
+        </div>
+        ${
+          rows.length
+            ? `<div class="money-pulse__body">
+                <div class="money-pulse__numbers">
+                  <strong class="money-pulse__big">${totals.percent}%<span> used</span></strong>
+                  <span class="money-pulse__ratio">${money(totals.spent, { cents: false })} of ${money(totals.budget, { cents: false })}</span>
+                </div>
+                <div class="money-pulse__track" role="progressbar" aria-label="Total monthly budget used"
+                  aria-valuenow="${Math.min(999, totals.percent)}" aria-valuemin="0" aria-valuemax="100">
+                  <span class="money-pulse__fill" data-level="${pulseLevel}" style="width:${Math.min(100, totals.percent)}%"></span>
+                </div>
+                <div class="money-pulse__foot">
+                  <span class="money-pulse__counts">${healthy.length} healthy · ${near.length} near 80% · ${over.length} over</span>
+                  ${
+                    canAddBudget
+                      ? `<button class="btn btn--sm btn--soft" type="button" data-action="add-budget">${icon('plus', 13)} Limit</button>`
+                      : ''
+                  }
+                </div>
+              </div>`
+            : `<div class="money-pulse__empty">
+                <strong class="money-pulse__empty-title">No monthly limits yet</strong>
+                <p class="money-pulse__empty-sub">Set category caps for groceries, dining, or recurring spends to track live pacing here.</p>
+                <div class="money-pulse__track" aria-hidden="true"></div>
+                <div class="money-pulse__foot">
+                  <span class="money-pulse__counts">0 categories tracked</span>
+                  <button class="btn btn--sm btn--secondary" type="button" data-action="add-budget">${icon('plus', 14)} Set budget</button>
+                </div>
+              </div>`
+        }
       </div>
     </section>`;
   }
@@ -211,16 +293,15 @@ export default async function moneyPage(root, ctx) {
     return `<section class="card chart-card">
       <div class="card-head">
         <div>
-          <span class="card-kicker">By category</span>
-          <h2>Where it went</h2>
-          <p class="card-head__sub">${monthLabel(state.month)}</p>
+          <h2>Spending by category</h2>
+          <p class="card-head__sub">Category breakdown for ${monthLabel(state.month)}</p>
         </div>
         <span class="chart-total">${money(total, { cents: false })}</span>
       </div>
       ${
         total
           ? `<div class="chart-donut">
-              <div class="chart-box" style="--chart-h:178px">
+              <div class="chart-box" style="--chart-h:184px">
                 <canvas data-chart="category" aria-hidden="true"></canvas>
                 <div class="chart-fallback" hidden>${icon('chart', 18)} Charts need a connection the first time.</div>
               </div>
@@ -234,36 +315,42 @@ export default async function moneyPage(root, ctx) {
                 .map(
                   (d) => `<li>
                     <span class="legend-dot tone--${d.tone}" aria-hidden="true"></span>
-                    <span class="legend-label">${d.label}</span>
+                    <span class="legend-label">${esc(d.label)}</span>
                     <span class="legend-value">${money(d.value, { cents: false })}</span>
                   </li>`
                 )
                 .join('')}
             </ul>`
-          : `<div class="chart-empty">${icon('chart', 20)}<p>No spending yet this month. The ledger is ready when you are.</p></div>`
+          : `<div class="chart-empty">
+              <span class="money-empty-icon" aria-hidden="true">${icon('chart', 20)}</span>
+              <p>No expenses recorded for ${monthLabel(state.month)} yet.</p>
+            </div>`
       }
     </section>`;
   }
 
   function chartCardTrend(trend) {
+    const total = trend.values.reduce((s, v) => s + v, 0);
     return `<section class="card chart-card chart-card--wide">
       <div class="card-head">
         <div>
-          <span class="card-kicker">Daily rhythm</span>
-          <h2>The shape of the month</h2>
-          <p class="card-head__sub">Each bar is one day. Today is highlighted in your accent.</p>
+          <h2>Daily spending</h2>
+          <p class="card-head__sub">Day-by-day expenses across ${monthLabel(state.month)}</p>
         </div>
-        <span class="chart-total">${money(trend.values.reduce((s, v) => s + v, 0), { cents: false })}</span>
+        <span class="chart-total">${money(total, { cents: false })}</span>
       </div>
-      <div class="chart-box" data-loading style="--chart-h:178px">
-        <canvas data-chart="trend" aria-hidden="true"></canvas>
-        <div class="chart-fallback" hidden>${icon('chart', 18)} Charts need a connection the first time.</div>
-      </div>
-      <p class="chart-foot">${
-        trend.peak
-          ? `Busiest day: ${formatDate(trend.peak.date, 'short')} · ${money(trend.peak.value)}`
-          : 'A quiet month so far. Nothing to prove.'
-      }</p>
+      ${
+        total > 0
+          ? `<div class="chart-box" data-loading style="--chart-h:184px">
+              <canvas data-chart="trend" aria-hidden="true"></canvas>
+              <div class="chart-fallback" hidden>${icon('chart', 18)} Charts need a connection the first time.</div>
+            </div>
+            ${trend.peak ? `<p class="chart-foot">Highest day: ${formatDate(trend.peak.date, 'medium')} · ${money(trend.peak.value)}</p>` : ''}`
+          : `<div class="chart-empty">
+              <span class="money-empty-icon" aria-hidden="true">${icon('calendar', 20)}</span>
+              <p>Daily bars appear here once you log an expense this month.</p>
+            </div>`
+      }
     </section>`;
   }
 
@@ -277,16 +364,15 @@ export default async function moneyPage(root, ctx) {
     return `<section class="card budgets-card" aria-labelledby="budgets-title">
       <div class="card-head">
         <div>
-          <span class="card-kicker">The limits</span>
-          <h2 id="budgets-title">Budgets</h2>
-          <p class="card-head__sub">Amber at 80%, rust at 100%. No lecture attached.</p>
+          <h2 id="budgets-title">Monthly budgets</h2>
+          <p class="card-head__sub">Category limits for ${monthLabel(state.month)}</p>
         </div>
         ${
           canAdd
             ? `<button class="btn btn--sm btn--secondary" type="button" data-action="add-budget">
-                ${icon('plus', 14)} Set
+                ${icon('plus', 14)} Set budget
               </button>`
-            : '<span class="tiny muted">Every category set</span>'
+            : '<span class="tiny muted">All categories set</span>'
         }
       </div>
       ${
@@ -300,21 +386,21 @@ export default async function moneyPage(root, ctx) {
                     <div class="budget-row__top">
                       <span class="budget-cat">
                         <span class="legend-dot tone--${categoryMeta(row.category).tone}" aria-hidden="true"></span>
-                        ${row.label}
+                        ${esc(row.label)}
                       </span>
                       <span class="budget-amount">${money(row.spent, { cents: false })} <span>of ${money(row.limit, { cents: false })}</span></span>
                     </div>
-                    <div class="bar" role="progressbar" aria-label="${row.label} budget used"
+                    <div class="bar" role="progressbar" aria-label="${esc(row.label)} budget used"
                       aria-valuenow="${Math.min(999, row.percent)}" aria-valuemin="0" aria-valuemax="100">
                       <div class="bar__fill" data-level="${level === 'ok' ? '' : level}" style="--p:${Math.min(100, row.percent)}"></div>
                     </div>
                     <div class="budget-row__foot">
-                      <span class="budget-left ${level === 'over' ? 'is-over' : ''}">${
+                      <span class="budget-row__left ${level === 'over' ? 'is-over' : ''}">${
                         row.remaining >= 0 ? `${money(row.remaining)} left` : `${money(Math.abs(row.remaining))} over`
                       }</span>
                       <span class="tag tag--${tone}">${row.percent > 999 ? '999%+' : `${row.percent}%`}</span>
                       <button class="icon-btn budget-edit" type="button" data-action="edit-budget"
-                        data-category="${row.category}" aria-label="Edit ${row.label} budget">
+                        data-category="${row.category}" aria-label="Edit ${esc(row.label)} budget">
                         ${icon('edit', 14)}
                       </button>
                     </div>
@@ -322,10 +408,10 @@ export default async function moneyPage(root, ctx) {
                 })
                 .join('')}
             </ul>`
-          : `<div class="mini-empty">
-              ${icon('target', 22)}
-              <p>No budgets for ${monthLabel(state.month)}. Set one and the bar will keep an honest score.</p>
-              <button class="btn btn--sm btn--accent-soft" type="button" data-action="add-budget">Set a first budget</button>
+          : `<div class="budgets-empty">
+              <span class="money-empty-icon" aria-hidden="true">${icon('target', 20)}</span>
+              <p>No category limits set for ${monthLabel(state.month)} yet.</p>
+              <button class="btn btn--sm btn--secondary" type="button" data-action="add-budget">${icon('plus', 14)} Set first budget</button>
             </div>`
       }
     </section>`;
@@ -337,15 +423,15 @@ export default async function moneyPage(root, ctx) {
     return `<section class="card chart-card chart-card--rail">
       <div class="card-head">
         <div>
-          <span class="card-kicker">Budget vs actual</span>
-          <h2>The gap</h2>
+          <h2>Budget vs actual</h2>
+          <p class="card-head__sub">Planned limit vs spent</p>
         </div>
         <div class="chart-key" aria-hidden="true">
           <span><i class="legend-dot tone--muted"></i>Budget</span>
           <span><i class="legend-dot tone--accent"></i>Spent</span>
         </div>
       </div>
-      <div class="chart-box" data-loading style="--chart-h:${Math.max(200, rows.length * 26)}px">
+      <div class="chart-box" data-loading style="--chart-h:${Math.max(190, rows.length * 30)}px">
         <canvas data-chart="budget" aria-hidden="true"></canvas>
         <div class="chart-fallback" hidden>${icon('chart', 18)} Charts need a connection the first time.</div>
       </div>
@@ -356,14 +442,14 @@ export default async function moneyPage(root, ctx) {
     const cat = categoryMeta(t.category);
     const income = t.type === 'income';
     return `<li class="tx-row" data-id="${t.id}" data-type="${t.type}">
-      <span class="tx-icon tone--${cat.tone}" aria-hidden="true">${icon(cat.icon, 16)}</span>
+      <span class="tx-icon tone--${cat.tone}" aria-hidden="true">${icon(cat.icon, 17)}</span>
       <div class="tx-body">
         <p class="tx-note">${esc(t.note || cat.label)}</p>
         <p class="tx-meta">${cat.label}${t.billId ? ' · Bill payment' : ''}</p>
       </div>
       <span class="tx-amount ${income ? 'is-income' : ''}">${income ? '+' : '−'}${money(t.amount)}</span>
       <details class="row-menu">
-        <summary class="icon-btn tx-more" aria-label="More options for ${esc(t.note || cat.label)}">${icon('more', 16)}</summary>
+        <summary class="icon-btn tx-more" aria-label="More options for ${esc(t.note || cat.label)}">${icon('more', 17)}</summary>
         <div class="menu menu--right">
           <button type="button" data-action="edit-tx">${icon('edit', 15)} Edit</button>
           <button type="button" class="menu__danger" data-action="delete-tx">${icon('trash', 15)} Delete</button>
@@ -373,14 +459,26 @@ export default async function moneyPage(root, ctx) {
   }
 
   function transactionGroups(overview) {
-    const items = allTransactions(overview).filter(
+    const all = allTransactions(overview);
+    const items = all.filter(
       (t) => state.filter === 'all' || t.type === state.filter
     );
     if (!items.length) {
       return `<div class="tx-empty">
-        ${pip({ mood: 'thinking', size: 84 })}
-        <p>Nothing here for ${monthLabel(state.month, { long: false })} yet. Add an expense and the month starts telling the truth.</p>
-        <button class="btn btn--sm btn--accent-soft" type="button" data-action="add-expense">${icon('plus', 14)} Add an expense</button>
+        <span class="money-empty-icon" aria-hidden="true">${icon('receipt', 20)}</span>
+        <p>${
+          all.length
+            ? `No ${state.filter === 'income' ? 'income' : 'expenses'} recorded in ${monthLabel(state.month)}.`
+            : `No transactions recorded for ${monthLabel(state.month)} yet.`
+        }</p>
+        ${
+          all.length
+            ? ''
+            : `<div class="tx-empty__actions">
+                <button class="btn btn--sm btn--secondary" type="button" data-action="add-income">${icon('arrow-down', 14)} Add income</button>
+                <button class="btn btn--sm btn--primary" type="button" data-action="add-expense">${icon('plus', 14)} Add expense</button>
+              </div>`
+        }
       </div>`;
     }
     const byDate = new Map();
@@ -394,7 +492,7 @@ export default async function moneyPage(root, ctx) {
         const net = list.reduce((sum, t) => sum + (t.type === 'income' ? Number(t.amount) : -Number(t.amount)), 0);
         return `<div class="tx-day">
           <div class="tx-day__head">
-            <h3>${date === todayISO() ? 'Today' : formatDate(date, 'long')}</h3>
+            <h3>${date === todayISO() ? `Today · ${formatDate(date, 'medium')}` : formatDate(date, 'long-year')}</h3>
             <span class="tx-day__sum ${net > 0 ? 'is-income' : ''}">${net > 0 ? '+' : net < 0 ? '−' : ''}${money(Math.abs(net))}</span>
           </div>
           <ul class="tx-list">${list.map(transactionRow).join('')}</ul>
@@ -413,8 +511,8 @@ export default async function moneyPage(root, ctx) {
     return `<section class="card tx-card" data-tx-card aria-labelledby="tx-title">
       <div class="card-head tx-card__head">
         <div>
-          <span class="card-kicker">The ledger</span>
-          <h2 id="tx-title">Every entry</h2>
+          <h2 id="tx-title">Transactions</h2>
+          <p class="card-head__sub">All entries for ${monthLabel(state.month)}</p>
         </div>
         <div class="segmented" role="group" aria-label="Filter transactions">
           <button type="button" data-filter="all" aria-pressed="${state.filter === 'all'}">All <span class="seg-count">${counts.all}</span></button>
@@ -426,26 +524,10 @@ export default async function moneyPage(root, ctx) {
     </section>`;
   }
 
-  function rail(overview) {
-    const rows = budgetRows(overview);
-    const closest = rows.slice().sort((a, b) => b.percent - a.percent)[0];
-    const over = rows.filter((r) => r.percent >= 100);
-    return `<aside class="money-rail" aria-label="Budgets and notes">
+  function sideColumn(overview) {
+    return `<aside class="money-side" aria-label="Monthly budgets">
       ${budgetCard(overview)}
       ${budgetChartCard(overview)}
-      <section class="rail-card card rail-card--puffy rail-card--pip">
-        ${pip({ mood: over.length ? 'thinking' : 'happy', size: 60 })}
-        <div>
-          <span class="card-kicker">Puffy says</span>
-          <p class="rail-puffy rail-pip">${
-            over.length
-              ? `${over.length === 1 ? 'One category is' : `${over.length} categories are`} over. No lecture — move a number, or let this month be a lesson.`
-              : closest
-                ? `${esc(closest.label)} is closest to its limit at ${closest.percent}%. Still room to breathe.`
-                : 'A budget is a guess you can revise. Nothing here is a verdict.'
-          }</p>
-        </div>
-      </section>
     </aside>`;
   }
 
@@ -453,33 +535,19 @@ export default async function moneyPage(root, ctx) {
     const overview = state.overview;
     if (!overview) return;
     const parts = monthParts(state.month);
+    const hasBudgets = budgetRows(overview).length > 0;
     root.innerHTML = `<div class="page money-page">
-      ${pageHead({
-        eyebrow: 'Where it goes',
-        title: 'The month, in plain sight.',
-        sub: 'A ledger without judgement: every coffee counted, every budget honest. Switch months, nothing is lost.',
-        actions: `<div class="money-actions">
-          <div class="month-nav" role="group" aria-label="Choose a month">
-            <button class="icon-btn" type="button" data-action="prev-month" aria-label="Previous month">${icon('chevron-left', 17)}</button>
-            <span class="month-nav__label" aria-live="polite">
-              <strong>${parts.month}</strong>
-              <span>${parts.year}</span>
-            </span>
-            <button class="icon-btn" type="button" data-action="next-month" aria-label="Next month" ${isCurrentMonth() ? 'disabled' : ''}>${icon('chevron-right', 17)}</button>
-          </div>
-          ${isCurrentMonth() ? '' : '<button class="chip" type="button" data-action="this-month">This month</button>'}
-          <button class="btn btn--ghost money-add-income" type="button" data-action="add-income">${icon('arrow-down', 15)} Income</button>
-          <button class="btn btn--primary" type="button" data-action="add-expense">${icon('plus', 16)} Add expense</button>
-        </div>`,
-      })}
-      ${ledger(overview)}
-      <div class="money-charts">
-        ${chartCardCategory(overview, categoryData(overview))}
-        ${chartCardTrend(trendData(overview))}
-      </div>
-      <div class="money-layout">
-        ${transactionCard(overview)}
-        ${rail(overview)}
+      ${topBar(parts)}
+      <div class="money-stack">
+        ${overviewSplit(overview)}
+        <div class="money-charts">
+          ${chartCardCategory(overview, categoryData(overview))}
+          ${chartCardTrend(trendData(overview))}
+        </div>
+        <div class="money-layout${hasBudgets ? '' : ' money-layout--equal'}">
+          ${transactionCard(overview)}
+          ${sideColumn(overview)}
+        </div>
       </div>
     </div>`;
     root.querySelector('[data-action="next-month"]')?.toggleAttribute(
@@ -577,11 +645,11 @@ export default async function moneyPage(root, ctx) {
     const isEdit = Boolean(tx);
     let kind = tx?.type || type;
     const sheet = openSheet({
-      eyebrow: isEdit ? 'Edit an entry' : kind === 'income' ? 'Money in' : 'Money out',
-      title: isEdit ? 'Change an entry.' : kind === 'income' ? 'Add income.' : 'Add an expense.',
+      eyebrow: '',
+      title: isEdit ? 'Edit entry' : kind === 'income' ? 'Add income' : 'Add expense',
       subtitle: isEdit
-        ? 'Fix a typo, change a category. The month recalculates itself.'
-        : 'Small and honest beats perfect and vague.',
+        ? 'Update amount, date, or category.'
+        : 'Record an expense or deposit in your local ledger.',
       body: `<form id="tx-form" novalidate>
         <div class="segmented tx-type" role="group" aria-label="Transaction type">
           <button type="button" data-tx-type="expense" aria-pressed="${kind === 'expense'}">Expense</button>
@@ -631,8 +699,8 @@ export default async function moneyPage(root, ctx) {
       kind = next;
       typeButtons.forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.txType === next)));
       catSelect.innerHTML = categoryOptions(next, null);
-      const eyebrow = sheet.dialog.querySelector('.eyebrow');
-      if (eyebrow) eyebrow.textContent = next === 'income' ? 'Money in' : 'Money out';
+      const titleEl = sheet.dialog.querySelector('#sheet-title');
+      if (titleEl) titleEl.textContent = next === 'income' ? 'Add income' : 'Add expense';
     };
     typeButtons.forEach((b) =>
       b.addEventListener('click', () => {
@@ -703,9 +771,9 @@ export default async function moneyPage(root, ctx) {
     }
     const chosen = category || options[0].id;
     const sheet = openSheet({
-      eyebrow: existing ? 'Adjust a limit' : 'A new limit',
-      title: existing ? `Edit ${existing.label}.` : 'Set a budget.',
-      subtitle: `For ${monthLabel(state.month)}. A limit is a guide, not a grade.`,
+      eyebrow: '',
+      title: existing ? `Edit ${existing.label} budget` : 'Set category budget',
+      subtitle: `Monthly limit for ${monthLabel(state.month)}.`,
       body: `<form id="budget-form" novalidate>
         <div class="field">
           <label for="budget-category">Category</label>

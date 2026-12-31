@@ -95,8 +95,8 @@ const baseOptions = (theme) => ({
       borderWidth: 1,
       cornerRadius: 8,
       padding: 10,
-      titleFont: { family: theme.font, size: 11, weight: '600' },
-      bodyFont: { family: theme.font, size: 11 },
+      titleFont: { family: theme.font, size: 12.5, weight: '600' },
+      bodyFont: { family: theme.font, size: 12 },
       displayColors: true,
       boxPadding: 4,
     },
@@ -140,6 +140,7 @@ export function drawCategoryChart(canvas, rows = []) {
 
 export function drawTrendChart(canvas, { days = [], dates = [], values = [], todayIndex = -1 } = {}) {
   const theme = chartTheme();
+  const maxVal = Math.max(0, ...values);
   const labelDate = (index) => {
     const raw = dates[index];
     if (!raw) return '';
@@ -177,7 +178,7 @@ export function drawTrendChart(canvas, { days = [], dates = [], values = [], tod
           border: { display: false },
           ticks: {
             color: theme.muted,
-            font: { family: theme.font, size: 9.5 },
+            font: { family: theme.font, size: 11.5 },
             maxRotation: 0,
             autoSkip: true,
             maxTicksLimit: 11,
@@ -185,13 +186,15 @@ export function drawTrendChart(canvas, { days = [], dates = [], values = [], tod
         },
         y: {
           beginAtZero: true,
+          suggestedMax: maxVal === 0 ? 40 : maxVal < 5 ? 10 : undefined,
           grid: { color: theme.lineFaint, drawTicks: false },
           border: { display: false },
           ticks: {
             color: theme.muted,
-            font: { family: theme.font, size: 9.5 },
+            font: { family: theme.font, size: 11.5 },
             padding: 6,
             maxTicksLimit: 4,
+            precision: 0,
             callback: moneyTick,
           },
         },
@@ -247,8 +250,9 @@ export function drawBudgetChart(canvas, rows = []) {
           border: { display: false },
           ticks: {
             color: theme.muted,
-            font: { family: theme.font, size: 9 },
+            font: { family: theme.font, size: 11 },
             maxTicksLimit: 4,
+            precision: 0,
             callback: moneyTick,
           },
         },
@@ -257,7 +261,7 @@ export function drawBudgetChart(canvas, rows = []) {
           border: { display: false },
           ticks: {
             color: theme.inkSoft,
-            font: { family: theme.font, size: 10.5, weight: '500' },
+            font: { family: theme.font, size: 12, weight: '500' },
             padding: 6,
           },
         },
