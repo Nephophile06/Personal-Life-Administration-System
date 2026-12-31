@@ -1,5 +1,5 @@
 import { icon } from '../icons.js';
-import { pageHead, emptyState } from '../ui/widgets.js';
+import { emptyState } from '../ui/widgets.js';
 import { pip } from '../mascot.js';
 import { toast } from '../ui/toast.js';
 import { categoryMeta, priorityMeta } from '../constants.js';
@@ -7,7 +7,6 @@ import {
   esc,
   todayISO,
   addDays,
-  diffDays,
   formatDate,
   minutesLabel,
   money,
@@ -29,6 +28,8 @@ import {
 import { PLANNER_CONFIG } from '../planner.js';
 
 const DEFAULT_WEIGHTS = { ...PLANNER_CONFIG.weights };
+
+let rootEl = null;
 
 const state = {
   date: todayISO(),
@@ -57,17 +58,17 @@ const statusMeta = {
   proposed: {
     label: 'Draft',
     tone: 'ochre',
-    sub: 'Drafted around your deadlines and today’s energy. Nothing is locked.',
+    sub: 'Time-blocked around your deadlines and working hours — drag or reorder any block.',
   },
   accepted: {
     label: 'Accepted',
     tone: 'sage',
-    sub: 'This is the shape of the day now. Move a block and the times will follow.',
+    sub: 'Accepted schedule for the day — move any block and times adjust automatically.',
   },
   rejected: {
     label: 'Set aside',
     tone: 'danger',
-    sub: 'You passed on this one. No plan is a valid plan — draft another when you are ready.',
+    sub: 'This draft was set aside. Generate a fresh schedule whenever you want one.',
   },
 };
 
@@ -81,83 +82,106 @@ function billFor(block) {
 
 /* ------------------------------------------------------------------ head */
 
-function actionsMarkup() {
-  return `
-    <div class="day-nav" aria-label="Choose a day">
-      <button class="icon-btn icon-btn--bordered" type="button" data-day="-1" aria-label="Previous day" ${state.loading ? 'disabled' : ''}>
-        ${icon('chevron-left', 17)}
-      </button>
-      <span class="day-nav__label">
-        <span data-day-weekday>${formatDate(state.date, 'weekday-long')}</span>
-        <strong data-day-date>${formatDate(state.date, 'short')}</strong>
-      </span>
-      <button class="icon-btn icon-btn--bordered" type="button" data-day="1" aria-label="Next day" ${state.loading ? 'disabled' : ''}>
-        ${icon('chevron-right', 17)}
-      </button>
-    </div>
-    <button class="chip" type="button" data-day-today ${state.date === todayISO() ? 'hidden' : ''}>
-      Today
-    </button>
-  `;
-}
-
-function planHeadMarkup() {
+function topBarMarkup() {
   const status = state.plan?.status;
   const meta = statusMeta[status] || {
-    label: 'No plan',
+    label: state.loading ? 'Loading' : 'No plan',
     tone: 'muted',
-    sub: state.loading ? 'Reading the day…' : 'No plan is saved for this day yet.',
+    sub: state.loading ? 'Building the day’s schedule…' : 'No schedule saved for this date yet.',
   };
   const lowMood = state.checkin && Number(state.checkin.mood) <= 2;
-  return `
-    <div class="plan-card__title">
-      <div class="plan-tags">
+  const isToday = state.date === todayISO();
+  const stepperLabel = isToday
+    ? `Today · ${formatDate(state.date, 'short')}`
+    : formatDate(state.date, 'medium');
+
+  return `<div class="planner-topbar__meta">
+      <div class="planner-topbar__title-row">
+        <h2 class="planner-topbar__date">${formatDate(state.date, 'long-year')}</h2>
         <span class="tag tag--${meta.tone}" data-plan-status>${meta.label}</span>
-        ${lowMood ? `<span class="tag tag--sage">${icon('leaf', 11)} Low-energy plan</span>` : ''}
+        ${lowMood ? `<span class="tag tag--sage">${icon('leaf', 11)} Lighter pace</span>` : ''}
       </div>
-      <h2>${state.date === todayISO() ? 'The shape of today' : `The shape of ${formatDate(state.date, 'weekday')}`}</h2>
-      <p data-plan-sub>${meta.sub}</p>
+      <p class="planner-topbar__sub" data-plan-sub>${meta.sub}</p>
     </div>
-    <div class="plan-card__actions">
-      <button class="btn btn--secondary btn--sm" type="button" data-regenerate ${state.busy || state.loading ? 'disabled' : ''}>
-        ${icon('refresh', 15)} Regenerate
-      </button>
-      <button class="btn btn--primary btn--sm" type="button" data-accept ${!state.plan || state.plan.status !== 'proposed' ? 'hidden' : ''}>
-        ${icon('check', 15)} Accept plan
-      </button>
-      <button class="btn btn--ghost btn--sm" type="button" data-reject ${!state.plan || state.plan.status !== 'proposed' ? 'hidden' : ''}>
-        Not this one
-      </button>
+    <div class="planner-topbar__controls">
+      ${isToday ? '' : '<button class="btn btn--soft btn--sm planner-today-btn" type="button" data-day-today>Today</button>'}
+      <div class="planner-stepper" role="group" aria-label="Choose a day">
+        <button class="planner-stepper__btn" type="button" data-day="-1" aria-label="Previous day" ${state.loading ? 'disabled' : ''}>
+          ${icon('chevron-left', 16)}
+        </button>
+        <span class="planner-stepper__label">${stepperLabel}</span>
+        <button class="planner-stepper__btn" type="button" data-day="1" aria-label="Next day" ${state.loading ? 'disabled' : ''}>
+          ${icon('chevron-right', 16)}
+        </button>
+      </div>
     </div>`;
 }
 
-function statsMarkup() {
-  const stats = state.plan?.stats;
-  if (!stats) return '';
+function ribbonMarkup() {
+  if (state.loading) {
+    return `<div class="skeleton planner-ribbon-skeleton" aria-hidden="true"></div>`;
+  }
+  if (!state.plan || state.plan.status === 'rejected') return '';
+  const stats = state.plan.stats || {};
+  const blocks = state.plan.blocks || [];
   const start = prettyClock(state.profile.workStart || '09:00');
   const end = prettyClock(state.profile.workEnd || '17:30');
+  const taskMins = blocks.filter((b) => b.kind === 'task').reduce((s, b) => s + (Number(b.minutes) || 0), 0);
+  const billMins = blocks.filter((b) => b.kind === 'bill').reduce((s, b) => s + (Number(b.minutes) || 0), 0);
+  const breakMins = blocks.filter((b) => b.kind === 'break').reduce((s, b) => s + (Number(b.minutes) || 0), 0);
+  const availMins = Math.max(Number(stats.availableMinutes) || 480, taskMins + billMins + breakMins, 1);
+  const openMins = Math.max(0, availMins - taskMins - billMins - breakMins);
+  const taskPct = (taskMins / availMins) * 100;
+  const billPct = (billMins / availMins) * 100;
+  const breakPct = (breakMins / availMins) * 100;
   const unplanned = stats.unplannedTaskIds?.length || 0;
-  return `
-    <div class="plan-stat">
-      <span>Focus sketched</span>
-      <strong>${minutesLabel(stats.focusMinutes)}</strong>
-      <small>${stats.taskBlocks} task${stats.taskBlocks === 1 ? '' : 's'}${stats.billBlocks ? ` · ${stats.billBlocks} bill${stats.billBlocks === 1 ? '' : 's'}` : ''}</small>
+
+  return `<section class="card planner-ribbon" aria-label="Day capacity and actions">
+    <div class="planner-ribbon__head">
+      <div class="planner-ribbon__summary">
+        <strong class="planner-ribbon__focus">${minutesLabel(stats.focusMinutes || taskMins + billMins)} focused</strong>
+        <span class="planner-ribbon__window">within ${start.time}${start.suffix} – ${end.time}${end.suffix} (${minutesLabel(availMins)} window)</span>
+      </div>
+      <div class="planner-ribbon__actions">
+        <button class="btn btn--secondary btn--sm" type="button" data-regenerate ${state.busy ? 'disabled' : ''}>
+          ${icon('refresh', 14)} Regenerate
+        </button>
+        ${
+          state.plan.status === 'proposed'
+            ? `<button class="btn btn--soft btn--sm" type="button" data-reject>Set aside</button>
+               <button class="btn btn--primary btn--sm" type="button" data-accept>${icon('check', 15)} Accept plan</button>`
+            : ''
+        }
+      </div>
     </div>
-    <div class="plan-stat">
-      <span>Hours available</span>
-      <strong>${minutesLabel(stats.availableMinutes)}</strong>
-      <small>${start.time}${start.suffix} – ${end.time}${end.suffix}</small>
+    <div class="planner-alloc-track" aria-hidden="true">
+      ${taskMins ? `<span class="planner-alloc-seg planner-alloc-seg--task" style="width:${taskPct.toFixed(2)}%"></span>` : ''}
+      ${billMins ? `<span class="planner-alloc-seg planner-alloc-seg--bill" style="width:${billPct.toFixed(2)}%"></span>` : ''}
+      ${breakMins ? `<span class="planner-alloc-seg planner-alloc-seg--break" style="width:${breakPct.toFixed(2)}%"></span>` : ''}
     </div>
-    <div class="plan-stat">
-      <span>Breaks kept</span>
-      <strong>${stats.breakBlocks}</strong>
-      <small>${stats.lowMood ? 'lighter on purpose' : 'short, deliberate pauses'}</small>
+    <div class="planner-alloc-legend">
+      <div class="planner-alloc-legend__items">
+        <span><i class="legend-dot tone--accent"></i>Tasks <strong>${minutesLabel(taskMins)}</strong> (${stats.taskBlocks || 0})</span>
+        ${stats.billBlocks ? `<span><i class="legend-dot tone--ochre"></i>Bills <strong>${minutesLabel(billMins)}</strong> (${stats.billBlocks})</span>` : ''}
+        <span><i class="legend-dot tone--sage"></i>Breaks <strong>${minutesLabel(breakMins)}</strong> (${stats.breakBlocks || 0})</span>
+        <span><i class="legend-dot tone--muted"></i>Open buffer <strong>${minutesLabel(openMins)}</strong></span>
+      </div>
+      ${unplanned ? `<span class="planner-alloc-queue">${unplanned} task${unplanned === 1 ? '' : 's'} queued</span>` : ''}
     </div>
-    <div class="plan-stat">
-      <span>Left off</span>
-      <strong>${unplanned}</strong>
-      <small>${unplanned ? 'no room, not forgotten' : 'everything that fits, fits'}</small>
-    </div>`;
+  </section>`;
+}
+
+function cardBarMarkup() {
+  const blocks = state.plan?.blocks || [];
+  if (state.loading || !state.plan || state.plan.status === 'rejected' || !blocks.length) return '';
+  const workCount = blocks.filter((b) => b.kind !== 'break').length;
+  return `<div class="plan-card__bar">
+    <div class="plan-card__bar-left">
+      <h3 class="plan-card__heading">Schedule</h3>
+      <span class="habits-pill">${workCount} block${workCount === 1 ? '' : 's'}</span>
+    </div>
+    <span class="plan-card__hint">${icon('grip', 14)} Drag or use arrows to reorder</span>
+  </div>`;
 }
 
 /* ----------------------------------------------------------------- blocks */
@@ -168,14 +192,11 @@ function blockMarkup(block) {
   if (block.kind === 'break') {
     return `<li class="plan-block plan-block--break" data-kind="break">
       <span class="plan-block__time"><strong>${start.time}</strong><span>${start.suffix}</span></span>
-      <span class="plan-block__rail"><span class="plan-block__dot">${icon('coffee', 14)}</span></span>
-      <article class="plan-block__card">
-        <div class="plan-block__top">
-          <h3>${esc(block.title)}</h3>
-          <span class="plan-block__dur">${minutesLabel(block.minutes)}</span>
-        </div>
-        <p class="plan-block__reason">${esc(block.reason)}</p>
-      </article>
+      <span class="plan-block__rail"><span class="plan-block__dot">${icon('coffee', 13)}</span></span>
+      <div class="plan-break-bar">
+        <span class="plan-break-bar__title">${esc(block.title)}</span>
+        <span class="plan-break-bar__dur">${minutesLabel(block.minutes)}</span>
+      </div>
     </li>`;
   }
 
@@ -187,7 +208,7 @@ function blockMarkup(block) {
   const doneSubs = subs.filter((s) => s.done).length;
   const glyph = bill ? 'receipt' : cat?.icon || 'tasks';
   const title = block.title;
-  const hasScore = Number.isFinite(Number(block.score));
+  const hasScore = block.kind === 'task' && block.score != null && Number(block.score) > 0;
   const pct = (value) => `${Math.round((Number(value) || 0) * 100)}%`;
 
   return `<li class="plan-block" data-block="${esc(block.id)}" data-kind="${block.kind}" draggable="true">
@@ -196,22 +217,23 @@ function blockMarkup(block) {
     <article class="plan-block__card">
       <div class="plan-block__top">
         <h3>${esc(title)}</h3>
-        <span class="plan-block__dur">${minutesLabel(block.minutes)}</span>
+        <span class="plan-block__dur">${start.time}${start.suffix} – ${end.time}${end.suffix} · ${minutesLabel(block.minutes)}</span>
       </div>
       <p class="plan-block__reason">${esc(block.reason)}</p>
-      <div class="plan-block__meta">
-        <span class="tag tag--${bill ? 'ochre' : cat?.tone || 'accent'}">${esc(bill ? 'Bill' : cat?.label || 'Task')}</span>
-        ${pri && pri.id === 'high' && !bill ? `<span class="status status--due">${icon('flag', 12)} High</span>` : ''}
-        ${hasScore ? `<span class="status plan-block__score" title="Puffy’s score ${Number(block.score).toFixed(2)} — urgency ${pct(block.urgency)}, importance ${pct(block.importance)}, fit ${pct(block.effort)}">${icon('sparkles', 12)} ${Number(block.score).toFixed(2)}</span>` : ''}
-        ${bill ? `<span class="status">${money(bill.amount)}</span>` : ''}
-        ${subs.length ? `<span class="status">${icon('tasks', 12)} ${doneSubs}/${subs.length} steps</span>` : ''}
-        <span class="status plan-block__range">${start.time}${start.suffix} – ${end.time}${end.suffix}</span>
-      </div>
-      <div class="plan-block__tools">
-        <button class="icon-btn" type="button" data-block-up aria-label="Move ${esc(title)} earlier">${icon('chevron-up', 14)}</button>
-        <button class="icon-btn" type="button" data-block-down aria-label="Move ${esc(title)} later">${icon('chevron-down', 14)}</button>
-        ${block.taskId ? `<a class="chip chip--sm" href="#/tasks">${icon('arrow-up-right', 12)} Open task</a>` : ''}
-        <span class="plan-block__grip" aria-hidden="true">${icon('grip', 15)}</span>
+      <div class="plan-block__bottom">
+        <div class="plan-block__meta">
+          <span class="tag tag--${bill ? 'ochre' : cat?.tone || 'accent'}">${esc(bill ? 'Bill' : cat?.label || 'Task')}</span>
+          ${pri && pri.id === 'high' && !bill ? `<span class="status status--due">${icon('flag', 12)} High</span>` : ''}
+          ${bill ? `<span class="status">${money(bill.amount)}</span>` : ''}
+          ${hasScore ? `<span class="status plan-block__score" title="Priority score ${Number(block.score).toFixed(2)} — urgency ${pct(block.urgency)}, importance ${pct(block.importance)}, fit ${pct(block.effort)}">${icon('sparkles', 12)} ${Number(block.score).toFixed(2)}</span>` : ''}
+          ${subs.length ? `<span class="status">${icon('tasks', 12)} ${doneSubs}/${subs.length} steps</span>` : ''}
+        </div>
+        <div class="plan-block__tools">
+          <button class="icon-btn" type="button" data-block-up aria-label="Move ${esc(title)} earlier">${icon('chevron-up', 14)}</button>
+          <button class="icon-btn" type="button" data-block-down aria-label="Move ${esc(title)} later">${icon('chevron-down', 14)}</button>
+          ${block.taskId ? `<a class="plan-block__link" href="#/tasks">Task ${icon('arrow-up-right', 12)}</a>` : block.billId ? `<a class="plan-block__link" href="#/bills">Bill ${icon('arrow-up-right', 12)}</a>` : ''}
+          <span class="plan-block__grip" aria-hidden="true">${icon('grip', 15)}</span>
+        </div>
       </div>
     </article>
   </li>`;
@@ -225,25 +247,25 @@ function bodyMarkup() {
   }
   if (!state.plan) {
     return `<div class="plan-empty">
-      ${pip({ mood: 'thinking', size: 118 })}
-      <h3>No plan for this day.</h3>
+      ${pip({ mood: 'thinking', size: 78 })}
+      <h3>No schedule for this day</h3>
       <p>${state.date === todayISO()
-        ? 'Nothing has been drafted yet. Puffy can shape the hours around what is already on your plate.'
-        : 'This day was left open. Go back to today, or draft something for it anyway.'}</p>
+        ? 'Draft a schedule to place your highest-priority tasks and due bills into your working window.'
+        : 'This day is still open. Switch back to today, or draft a schedule for this date.'}</p>
       <div class="plan-empty__actions">
-        <button class="btn btn--primary" type="button" data-generate>${icon('sparkles', 16)} Draft a plan</button>
-        ${state.date !== todayISO() ? `<button class="btn btn--ghost" type="button" data-day-today>Back to today</button>` : ''}
+        <button class="btn btn--primary" type="button" data-generate>${icon('sparkles', 16)} Draft schedule</button>
+        ${state.date !== todayISO() ? `<button class="btn btn--secondary" type="button" data-day-today>Back to today</button>` : ''}
       </div>
     </div>`;
   }
   if (state.plan.status === 'rejected') {
     return `<div class="plan-empty">
-      ${pip({ mood: 'sleepy', size: 118 })}
-      <h3>Set aside, not failed.</h3>
-      <p>Some days do not want a schedule. Draft a new one only if it would make the day lighter.</p>
+      ${pip({ mood: 'sleepy', size: 78 })}
+      <h3>Schedule set aside</h3>
+      <p>No plan is locked for this day. Draft a new schedule whenever you want one.</p>
       <div class="plan-empty__actions">
-        <button class="btn btn--primary" type="button" data-generate>${icon('sparkles', 16)} Draft a new plan</button>
-        <a class="btn btn--ghost" href="#/tasks">Back to the list</a>
+        <button class="btn btn--primary" type="button" data-generate>${icon('sparkles', 16)} Draft new schedule</button>
+        <a class="btn btn--secondary" href="#/tasks">Open tasks</a>
       </div>
     </div>`;
   }
@@ -252,15 +274,14 @@ function bodyMarkup() {
   if (!blocks.length) {
     return emptyState({
       title: 'The hours are clear.',
-      text: 'There is nothing urgent enough to place. Add a task, or leave the space alone.',
+      text: 'There is nothing urgent enough to place. Add a task, or leave the space open.',
       action: `<a class="btn btn--secondary" href="#/tasks">${icon('tasks', 16)} Open tasks</a>`,
     });
   }
 
   return `<ol class="plan-timeline" data-timeline aria-label="Plan timeline">
     ${blocks.map(blockMarkup).join('')}
-  </ol>
-  <p class="plan-foot">${icon('grip', 14)} Drag a block to change the order — the times will follow. Every block starts from a reason, not a whim.</p>`;
+  </ol>`;
 }
 
 /* ------------------------------------------------------------------- rail */
@@ -282,39 +303,30 @@ function railMarkup() {
   const unplanned = (stats?.unplannedTaskIds || [])
     .map((id) => state.tasks.find((t) => t.id === id))
     .filter(Boolean);
-  const dueBills = state.bills
-    .filter((b) => b.nextDue && diffDays(state.date, b.nextDue) <= 0)
-    .slice(0, 3);
-  const status = state.plan?.status;
-  const mood = status === 'accepted' ? 'happy' : status === 'rejected' ? 'sleepy' : 'thinking';
-  const pipLine =
-    status === 'accepted'
-      ? 'The shape is yours now. Move a block if the day disagrees — it often does.'
-      : stats?.lowMood
-        ? 'You said the tank is low. I kept it to three things and left room to breathe.'
-        : 'Nothing here is a command. Argue with it, move a block, or set it aside.';
 
-  return `<section class="card rail-card planner-weights">
-      <span class="card-kicker">The rule, not a mood</span>
-      <h2 class="rail-card__title">How Puffy decides</h2>
-      <p class="rail-card__sub">Urgency meets importance, and short tasks get a nudge when time is tight.</p>
-      ${weightRow('urgency', 'Urgency', 'Deadline pressure. Overdue sits at the top.', state.weights.urgency)}
-      ${weightRow('importance', 'Importance', 'The priority you set, nothing invented.', state.weights.importance)}
-      ${weightRow('effort', 'Effort', 'Favours small wins when the day is crowded.', state.weights.effort)}
+  return `<section class="card planner-side-card planner-weights">
+      <h2 class="planner-side__title">Priority weights</h2>
+      <p class="planner-side__sub">Tune how tasks are ranked, then regenerate the schedule.</p>
+      ${weightRow('urgency', 'Urgency', 'Deadline proximity and overdue items.', state.weights.urgency)}
+      ${weightRow('importance', 'Importance', 'Your task priority level (High, Medium, Low).', state.weights.importance)}
+      ${weightRow('effort', 'Effort', 'Favours shorter tasks when hours are tight.', state.weights.effort)}
       <div class="weight-actions">
-        <button class="btn btn--accent-soft btn--sm btn--block" type="button" data-apply-weights ${state.busy ? 'disabled' : ''}>
-          ${icon('refresh', 14)} Regenerate with these
+        <button class="btn btn--secondary btn--sm" type="button" data-apply-weights ${state.busy ? 'disabled' : ''}>
+          ${icon('refresh', 14)} Apply &amp; regenerate
         </button>
-        <button class="linkish" type="button" data-weight-reset>Reset to Puffy’s defaults</button>
+        <button class="btn btn--ghost btn--sm" type="button" data-weight-reset>Reset</button>
       </div>
     </section>
 
-    <section class="card rail-card">
-      <span class="card-kicker">Left off, on purpose</span>
-      <h2 class="rail-card__title">What did not fit</h2>
+    <section class="card planner-side-card">
+      <div class="planner-side__head">
+        <h2 class="planner-side__title">Unscheduled tasks</h2>
+        <span class="habits-pill">${unplanned.length}</span>
+      </div>
+      <p class="planner-side__sub">Open tasks outside today’s time window.</p>
       ${unplanned.length
         ? `<ul class="unplanned">${unplanned
-            .slice(0, 4)
+            .slice(0, 6)
             .map(
               (t) => `<li>
                 <span>${esc(t.title)}</span>
@@ -322,45 +334,22 @@ function railMarkup() {
               </li>`
             )
             .join('')}</ul>
-          ${unplanned.length > 4 ? `<p class="tiny muted">+ ${unplanned.length - 4} more, still on the list.</p>` : ''}
-          <a class="rail-link" href="#/tasks">${icon('tasks', 14)} See the whole list ${icon('arrow-right', 13)}</a>`
-        : `<p class="rail-card__sub">${state.plan ? 'Everything that fits is in. Nothing pressing was ignored.' : 'Draft a plan to see what fits and what waits.'}</p>`}
-    </section>
-
-    <section class="card rail-card">
-      <span class="card-kicker">Money, folded in</span>
-      <h2 class="rail-card__title">Bills asking today</h2>
-      ${dueBills.length
-        ? `<ul class="plan-bills">${dueBills
-            .map(
-              (b) => `<li>
-                <span class="plan-bills__icon">${icon(b.icon || 'receipt', 15)}</span>
-                <span class="plan-bills__name">${esc(b.name)}<small>${diffDays(state.date, b.nextDue) < 0 ? 'overdue' : 'due today'}</small></span>
-                <strong>${money(b.amount)}</strong>
-              </li>`
-            )
-            .join('')}</ul>
-          <a class="rail-link" href="#/bills">${icon('receipt', 14)} Open bills ${icon('arrow-right', 13)}</a>`
-        : `<p class="rail-card__sub">No bills are due today. Nothing to fold in — the hours stay for you.</p>`}
-    </section>
-
-    <section class="card rail-card rail-card--puffy rail-card--pip">
-      ${pip({ mood, size: 76 })}
-      <div>
-        <span class="card-kicker">Puffy says</span>
-        <p class="rail-puffy rail-pip">${pipLine}</p>
-      </div>
+          ${unplanned.length > 6 ? `<p class="planner-side__more">+ ${unplanned.length - 6} more on task list</p>` : ''}
+          <div class="planner-side__foot">
+            <a class="review-side__link" href="#/tasks">Open all tasks ${icon('arrow-right', 14)}</a>
+          </div>`
+        : `<p class="planner-side__empty">${state.plan ? 'Every open task within reach fits into today’s window.' : 'Generate a schedule to see which tasks fit today.'}</p>`}
     </section>`;
 }
 
 /* ------------------------------------------------------------------ paint */
 
 function paint() {
-  const root = document.getElementById('main');
-  if (!root?.querySelector('.planner-page')) return;
-  root.querySelector('[data-planner-actions]').innerHTML = actionsMarkup();
-  root.querySelector('[data-plan-head]').innerHTML = planHeadMarkup();
-  root.querySelector('[data-plan-stats]').innerHTML = statsMarkup();
+  const root = rootEl;
+  if (!root?.isConnected || !root.querySelector('.planner-page')) return;
+  root.querySelector('[data-planner-top]').innerHTML = topBarMarkup();
+  root.querySelector('[data-planner-ribbon]').innerHTML = ribbonMarkup();
+  root.querySelector('[data-plan-bar]').innerHTML = cardBarMarkup();
   root.querySelector('[data-plan-body]').innerHTML = bodyMarkup();
   root.querySelector('[data-planner-rail]').innerHTML = railMarkup();
 }
@@ -391,8 +380,6 @@ async function loadDay(date, { generate = false } = {}) {
     const plan =
       generate || date === todayISO() ? await getOrCreatePlan(date) : await getPlan(date);
     state.plan = plan || null;
-    document.querySelectorAll('[data-day-weekday]').forEach((el) => (el.textContent = formatDate(date, 'weekday-long')));
-    document.querySelectorAll('[data-day-date]').forEach((el) => (el.textContent = formatDate(date, 'short')));
   } catch (err) {
     console.error(err);
     toast('Could not read the day. Try again.', { type: 'error' });
@@ -475,26 +462,24 @@ function stepBlock(blockId, direction) {
 /* -------------------------------------------------------------------- page */
 
 export default async function planner(root) {
+  rootEl = root;
   root.innerHTML = `
-    <section class="planner-page">
-      ${pageHead({
-        eyebrow: 'Time, blocked gently',
-        title: 'A plan you can <em>argue with</em>.',
-        sub: 'Tasks and bills become time blocks with reasons. Regenerate, accept — or move a block and the hours follow.',
-        actions: '<div class="planner-actions" data-planner-actions></div>',
-      })}
-
-      <div class="planner-layout">
-        <section class="card plan-card" aria-label="Daily plan">
-          <header class="plan-card__head" data-plan-head></header>
-          <div class="plan-stats" data-plan-stats></div>
-          <div class="plan-body" data-plan-body>
-            <div class="plan-loading" aria-hidden="true">
-              ${Array.from({ length: 5 }, () => '<div class="skeleton plan-skeleton"></div>').join('')}
+    <section class="page planner-page">
+      <h1 class="sr-only">Daily planner</h1>
+      <header class="planner-topbar" data-planner-top></header>
+      <div class="planner-stack">
+        <div data-planner-ribbon></div>
+        <div class="planner-layout">
+          <section class="card plan-card" aria-label="Daily schedule">
+            <div data-plan-bar></div>
+            <div class="plan-body" data-plan-body>
+              <div class="plan-loading" aria-hidden="true">
+                ${Array.from({ length: 5 }, () => '<div class="skeleton plan-skeleton"></div>').join('')}
+              </div>
             </div>
-          </div>
-        </section>
-        <aside class="planner-rail" data-planner-rail aria-label="How the plan was made"></aside>
+          </section>
+          <aside class="planner-rail" data-planner-rail aria-label="Planner controls"></aside>
+        </div>
       </div>
     </section>
   `;
