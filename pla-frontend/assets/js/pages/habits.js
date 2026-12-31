@@ -18,17 +18,15 @@ import {
   addDays,
   esc,
   formatDate,
-  pct,
   startOfWeek,
   todayISO,
   weekDays,
 } from '../ui/format.js';
-import { bar, countTo, hydrateRings, pageHead, ring, sectionHead } from '../ui/widgets.js';
+import { bar, countTo, hydrateRings, ring } from '../ui/widgets.js';
 import { icon } from '../icons.js';
 import { openSheet, confirmSheet } from '../ui/sheet.js';
 import { toast, toastError } from '../ui/toast.js';
 import { emptyHabits, emptyGoals } from '../illustrations.js';
-import { pip } from '../mascot.js';
 
 const ICON_CHOICES = [
   { icon: 'sun', tone: 'ochre', label: 'Morning sun' },
@@ -87,8 +85,7 @@ export default async function habitsPage(root, ctx) {
   } catch (err) {
     console.error(err);
     root.innerHTML = `<div class="page"><div class="card card--pad-lg">
-      <span class="eyebrow">Small repetitions</span>
-      <h2 style="margin:10px 0 8px">The garden didn’t load.</h2>
+      <h2 style="margin:0 0 8px">Habits &amp; goals didn’t load.</h2>
       <p class="muted small">The local database could not be read. Nothing has been lost — try reloading this page.</p>
       <button class="btn btn--primary" type="button" style="margin-top:16px" data-retry>Reload the page</button>
     </div></div>`;
@@ -130,31 +127,102 @@ export default async function habitsPage(root, ctx) {
     };
   }
 
-  function ledger(s) {
-    const weekLabel = state.weekOffset === 0 ? 'This week' : 'That week';
-    const weekNote = state.weekOffset === 0
-      ? `${pct(s.weekPercent)} of the week’s slots`
-      : `${formatDate(s.days[0], 'short')} – ${formatDate(s.days[6], 'short')}`;
-    return `<section class="ledger habit-ledger" aria-label="Habits and goals summary">
-      <div class="ledger-cell" data-ledger-cell="sage">
-        <span class="ledger-cell__label"><span class="pill-dot"></span>Kept today</span>
-        <strong class="ledger-cell__value">${s.doneToday}<span class="ledger-cell__of"> / ${state.habits.length}</span></strong>
-        <span class="ledger-cell__note">${state.habits.length ? (s.doneToday === state.habits.length ? 'every row checked' : 'one check at a time') : 'nothing to tend yet'}</span>
+  function topBar() {
+    return `<h1 class="sr-only">Habits &amp; goals</h1>
+    <header class="habits-topbar">
+      <p class="habits-topbar__sub">Daily routines and longer targets — check in when it fits.</p>
+      <div class="habits-topbar__actions">
+        <button class="btn btn--secondary" type="button" data-action="add-goal">${icon('target', 16)} New goal</button>
+        <button class="btn btn--primary" type="button" data-action="add-habit">${icon('plus', 16)} New habit</button>
       </div>
-      <div class="ledger-cell" data-ledger-cell="accent">
-        <span class="ledger-cell__label"><span class="pill-dot"></span>${weekLabel}</span>
-        <strong class="ledger-cell__value">${s.weekChecks}<span class="ledger-cell__of"> / ${s.weekTargets}</span></strong>
-        <span class="ledger-cell__note">${weekNote}</span>
+    </header>`;
+  }
+
+  function overviewTrio(s) {
+    const allDone = Boolean(state.habits.length && s.doneToday === state.habits.length);
+    const remainingWeek = Math.max(0, s.weekTargets - s.weekChecks);
+    const streakNote = s.longest?.streak
+      ? esc(s.longest.habit.name)
+      : s.bestEver?.best > 1
+        ? `Best: ${s.bestEver.best}d (${esc(s.bestEver.habit.name)})`
+        : 'Check in to start';
+
+    return `<section class="habits-trio" aria-label="Habits and goals overview">
+      <div class="card habits-today-card">
+        <div class="habits-today-card__head">
+          <h2 class="habits-today-card__title">Today · ${formatDate(today, 'medium')}</h2>
+          <span class="habits-pill${allDone ? ' habits-pill--sage' : ''}">${s.doneToday} of ${state.habits.length} done</span>
+        </div>
+        ${
+          state.habits.length
+            ? `<div class="habits-today-chips" role="group" aria-label="Check in habits for today">
+                ${state.habits
+                  .map((h) => {
+                    const done = Boolean(h.log?.[today]);
+                    const meta = iconMeta(h.icon);
+                    return `<button type="button" class="habit-quick-chip${done ? ' is-done' : ''}"
+                      data-quick-today="1" data-habit="${h.id}" data-date="${today}"
+                      aria-pressed="${done}">
+                      <span class="habit-quick-chip__icon tone tone--${h.tone || meta.tone}" aria-hidden="true">
+                        ${done ? icon('check', 13) : icon(h.icon || meta.icon, 14)}
+                      </span>
+                      <span class="habit-quick-chip__name">${esc(h.name)}</span>
+                    </button>`;
+                  })
+                  .join('')}
+              </div>
+              <p class="habits-today-card__foot">${
+                allDone
+                  ? 'Every routine checked off for today.'
+                  : 'Tap a routine above to mark today complete in one click.'
+              }</p>`
+            : `<div class="habits-today-empty">
+                <p>No routines added yet — create one to check in from here.</p>
+                <button class="btn btn--sm btn--secondary" type="button" data-action="add-habit">${icon('plus', 14)} Add first habit</button>
+              </div>`
+        }
       </div>
-      <div class="ledger-cell" data-ledger-cell="ochre">
-        <span class="ledger-cell__label"><span class="pill-dot"></span>Longest streak</span>
-        <strong class="ledger-cell__value">${s.longest?.streak ? `<span data-streak-count="${s.longest.streak}">${s.longest.streak}</span> days` : '—'}</strong>
-        <span class="ledger-cell__note">${s.longest?.streak ? esc(s.longest.habit.name) : 'a check-in starts it'}</span>
+
+      <div class="card habits-pace-card">
+        ${ring({
+          value: s.weekPercent,
+          size: 74,
+          stroke: 6,
+          label: `${Math.round(s.weekPercent)}%`,
+          labelClass: 'habits-pace-card__ring',
+        })}
+        <div class="habits-pace-card__body">
+          <span class="habits-tile-label">${state.weekOffset === 0 ? 'Weekly pace' : 'Selected week'}</span>
+          <strong class="habits-pace-card__value">${s.weekChecks}<span> / ${s.weekTargets}</span></strong>
+          <span class="habits-tile-note">${
+            !s.weekTargets
+              ? 'No weekly slots yet'
+              : remainingWeek === 0
+                ? 'Weekly target reached'
+                : `${remainingWeek} slot${remainingWeek === 1 ? '' : 's'} remaining`
+          }</span>
+        </div>
       </div>
-      <div class="ledger-cell" data-ledger-cell="rose">
-        <span class="ledger-cell__label"><span class="pill-dot"></span>Goals moving</span>
-        <strong class="ledger-cell__value">${state.goals.length}</strong>
-        <span class="ledger-cell__note">${state.goals.length ? `${s.avgGoal}% average progress` : 'give the year a direction'}</span>
+
+      <div class="card habits-momentum-card">
+        <div class="habits-momentum__row">
+          <span class="habits-momentum__icon tone tone--ochre" aria-hidden="true">${icon('flame', 17)}</span>
+          <div class="habits-momentum__body">
+            <span class="habits-tile-label">Longest streak</span>
+            <span class="habits-tile-note">${streakNote}</span>
+          </div>
+          <strong class="habits-momentum__val">${
+            s.longest?.streak ? `<span data-streak-count="${s.longest.streak}">${s.longest.streak}</span>d` : '0d'
+          }</strong>
+        </div>
+        <div class="habits-momentum__row">
+          <span class="habits-momentum__icon tone tone--rose" aria-hidden="true">${icon('target', 17)}</span>
+          <div class="habits-momentum__body">
+            <span class="habits-tile-label">Active goals</span>
+            <span class="habits-tile-note">${state.goals.length ? `${s.avgGoal}% average progress` : 'No goals set yet'}</span>
+          </div>
+          <strong class="habits-momentum__val">${state.goals.length}</strong>
+        </div>
       </div>
     </section>`;
   }
@@ -172,7 +240,7 @@ export default async function habitsPage(root, ctx) {
       title="${esc(label)}">
       <span class="habit-day__dow" aria-hidden="true">${formatDate(date, 'weekday').slice(0, 1)}</span>
       <span class="habit-day__dot" aria-hidden="true">${
-        on ? icon('check', 12) : `<span class="habit-day__num">${Number(date.slice(8))}</span>`
+        on ? icon('check', 13) : `<span class="habit-day__num">${Number(date.slice(8))}</span>`
       }</span>
     </button>`;
   }
@@ -184,33 +252,33 @@ export default async function habitsPage(root, ctx) {
     const streak = habitStreak(habit, today);
     const meta = iconMeta(habit.icon);
     return `<li class="habit-row" data-id="${habit.id}">
-      <div class="habit-row__top">
-        <span class="habit-row__icon tone tone--${habit.tone || meta.tone}" aria-hidden="true">${icon(habit.icon || meta.icon, 18)}</span>
+      <div class="habit-row__info">
+        <span class="habit-row__icon tone tone--${habit.tone || meta.tone}" aria-hidden="true">${icon(habit.icon || meta.icon, 19)}</span>
         <div class="habit-row__text">
           <div class="habit-row__name-line">
             <h3>${esc(habit.name)}</h3>
             ${streak > 1 ? `<span class="habit-streak" title="${streak}-day streak">${icon('flame', 11)} <span data-streak-count="${streak}">${streak}</span></span>` : ''}
           </div>
-          <p class="habit-row__meta">${habit.cadence === 'daily' ? 'Every day' : `${target}× a week`} · ${count} of ${target} kept</p>
+          <p class="habit-row__meta">${habit.cadence === 'daily' ? 'Every day' : `${target}× a week`}</p>
         </div>
-        <details class="row-menu habit-row__menu">
-          <summary class="icon-btn" aria-label="More options for ${esc(habit.name)}">${icon('more', 17)}</summary>
-          <div class="menu menu--right">
-            <button type="button" data-action="edit-habit">${icon('edit', 15)} Edit habit</button>
-            <button type="button" class="menu__danger" data-action="delete-habit">${icon('trash', 15)} Delete</button>
-          </div>
-        </details>
       </div>
       <div class="habit-days" role="group" aria-label="${esc(habit.name)} check-ins">
         ${s.days.map((d) => dayButton(habit, d)).join('')}
       </div>
       <div class="habit-row__progress">
         <div class="habit-row__progress-line">
-          <span class="tiny muted">${count}/${target}</span>
-          ${percent >= 100 ? `<span class="tag tag--sage tag--xs">${icon('check', 10)} target</span>` : ''}
+          <span class="habit-row__count">${count} / ${target}</span>
+          <span class="habit-row__pct${percent >= 100 ? ' is-complete' : ''}">${percent >= 100 ? 'Done' : `${Math.round(percent)}%`}</span>
         </div>
         ${bar(percent, { thin: true, level: percent >= 100 ? 'sage' : '', label: `${habit.name}: ${count} of ${target} this week` })}
       </div>
+      <details class="row-menu habit-row__menu">
+        <summary class="icon-btn" aria-label="More options for ${esc(habit.name)}">${icon('more', 17)}</summary>
+        <div class="menu menu--right">
+          <button type="button" data-action="edit-habit">${icon('edit', 15)} Edit habit</button>
+          <button type="button" class="menu__danger" data-action="delete-habit">${icon('trash', 15)} Delete</button>
+        </div>
+      </details>
     </li>`;
   }
 
@@ -218,45 +286,50 @@ export default async function habitsPage(root, ctx) {
     if (!state.habits.length) {
       return `<div class="card empty habit-empty">
         ${emptyHabits()}
-        <h3>An empty patch of soil</h3>
-        <p>Start with one thing you’d do anyway — a stretch, a glass of water, a page before bed. Puffy will keep the rows.</p>
-        <button class="btn btn--primary" type="button" data-action="add-habit">${icon('plus', 15)} Plant a habit</button>
+        <h3>No habits added yet</h3>
+        <p>Start with one small routine you’d do anyway — a stretch, a glass of water, a page before bed.</p>
+        <button class="btn btn--primary" type="button" data-action="add-habit">${icon('plus', 15)} New habit</button>
       </div>`;
     }
     const canNext = state.weekOffset < 0;
     return `<section class="card habit-board" aria-labelledby="habit-board-title">
       <div class="habit-board__head">
         <div>
-          <span class="card-kicker">The week’s rows</span>
-          <h2 id="habit-board-title">${state.weekOffset === 0 ? 'This week’s rhythm' : 'That week’s rhythm'}</h2>
-          <p class="habit-board__range">${formatDate(s.days[0], 'short')} – ${formatDate(s.days[6], 'short')}</p>
+          <h2 id="habit-board-title">Weekly habits</h2>
+          <p class="habit-board__sub">Tap any day to check in or backfill — streaks stay honest, not punishing.</p>
         </div>
-        <div class="habit-board__nav" role="group" aria-label="Change week">
-          <button class="icon-btn icon-btn--bordered" type="button" data-week="-1" aria-label="Previous week">
-            ${icon('chevron-left', 16)}
-          </button>
-          <button class="icon-btn icon-btn--bordered" type="button" data-week="1" aria-label="Next week" ${canNext ? '' : 'disabled'}>
-            ${icon('chevron-right', 16)}
-          </button>
+        <div class="habit-board__controls">
+          ${canNext ? `<button class="btn btn--soft btn--sm habit-reset" type="button" data-week-reset>This week</button>` : ''}
+          <div class="habit-stepper" role="group" aria-label="Change week">
+            <button class="habit-stepper__btn" type="button" data-week="-1" aria-label="Previous week">
+              ${icon('chevron-left', 16)}
+            </button>
+            <span class="habit-stepper__label">${formatDate(s.days[0], 'short')} – ${formatDate(s.days[6], 'medium')}</span>
+            <button class="habit-stepper__btn" type="button" data-week="1" aria-label="Next week" ${canNext ? '' : 'disabled'}>
+              ${icon('chevron-right', 16)}
+            </button>
+          </div>
         </div>
       </div>
       <ul class="habit-board__list">
         ${state.habits.map((h) => habitRow(h, s)).join('')}
       </ul>
-      <p class="habit-board__hint">${icon('info', 13)} Missed a day? Tap it to backfill — the streak stays honest, not punishing.</p>
     </section>`;
   }
 
   function goalCard(goal) {
     const percent = goalPercent(goal);
-    const due = goal.targetDate ? formatDate(goal.targetDate, 'short') : 'no date';
+    const due = goal.targetDate ? formatDate(goal.targetDate, 'medium') : 'No target date';
     return `<article class="goal-card" data-id="${goal.id}">
       <div class="goal-card__head">
-        ${ring({ value: percent, size: 68, stroke: 6, label: `${Math.round(percent)}%`, labelClass: 'goal-card__ring' })}
+        ${ring({ value: percent, size: 64, stroke: 5.5, label: `${Math.round(percent)}%`, labelClass: 'goal-card__ring' })}
         <div class="goal-card__title">
           <h3>${esc(goal.title)}</h3>
-          <p>${goalValue(goal)}</p>
-          <span class="goal-card__due">${icon('calendar', 11)} ${due}</span>
+          <div class="goal-card__meta">
+            <span>${esc(goalValue(goal))}</span>
+            <span aria-hidden="true">·</span>
+            <span class="goal-card__due">${icon('calendar', 13)} ${esc(due)}</span>
+          </div>
         </div>
         <details class="row-menu">
           <summary class="icon-btn" aria-label="More options for ${esc(goal.title)}">${icon('more', 17)}</summary>
@@ -268,7 +341,7 @@ export default async function habitsPage(root, ctx) {
       </div>
       ${goal.note ? `<p class="goal-card__note">${esc(goal.note)}</p>` : ''}
       <div class="goal-card__foot">
-        <span class="tiny muted">${goalRemaining(goal)}</span>
+        <span class="goal-card__remaining${percent >= 100 ? ' is-complete' : ''}">${esc(goalRemaining(goal))}</span>
         <button class="btn btn--sm btn--secondary" type="button" data-action="log-goal">
           ${icon('plus', 13)} Log progress
         </button>
@@ -276,123 +349,51 @@ export default async function habitsPage(root, ctx) {
     </article>`;
   }
 
-  function goalsSection() {
+  function goalsSection(s) {
     if (!state.goals.length) {
       return `<section class="goal-section">
-        ${sectionHead({ title: 'Goals', note: 'the far end of the row' })}
+        <div class="goal-section__head">
+          <div>
+            <div class="goal-section__title-row">
+              <h2>Goals</h2>
+              <span class="habits-pill">0 in motion</span>
+            </div>
+            <p class="goal-section__sub">Longer targets broken into measurable steps.</p>
+          </div>
+        </div>
         <div class="card empty goal-empty">
           ${emptyGoals()}
-          <h3>Nothing staked yet</h3>
+          <h3>No goals set yet</h3>
           <p>A goal is just a direction with a date on it. Add one, then log the small steps.</p>
-          <button class="btn btn--primary" type="button" data-action="add-goal">${icon('target', 15)} Add a goal</button>
+          <button class="btn btn--primary" type="button" data-action="add-goal">${icon('target', 15)} New goal</button>
         </div>
       </section>`;
     }
     return `<section class="goal-section">
-      ${sectionHead({ title: 'Goals', note: `${state.goals.length} in motion` })}
+      <div class="goal-section__head">
+        <div>
+          <div class="goal-section__title-row">
+            <h2>Goals</h2>
+            <span class="habits-pill">${state.goals.length} in motion</span>
+          </div>
+          <p class="goal-section__sub">Longer targets broken into measurable steps.</p>
+        </div>
+        <span class="goal-section__avg">Avg ${s.avgGoal}% complete</span>
+      </div>
       <div class="goal-cards">
         ${state.goals.map((g) => goalCard(g)).join('')}
       </div>
     </section>`;
   }
 
-  function rhythmCard(s) {
-    const current = weekDays(today);
-    const counts = current.map((d) => state.habits.filter((h) => h.log?.[d]).length);
-    const peak = Math.max(1, ...counts);
-    const busiest = counts.indexOf(Math.max(...counts));
-    return `<section class="rail-card card rhythm-card">
-      <div class="rail-card__head">
-        <span class="card-kicker">Weekly rhythm</span>
-        <span class="tiny muted">${counts.reduce((a, b) => a + b, 0)} checks</span>
-      </div>
-      <div class="rhythm-bars" role="img" aria-label="Check-ins per day this week: ${current
-        .map((d, i) => `${formatDate(d, 'weekday')} ${counts[i]}`)
-        .join(', ')}">
-        ${current
-          .map(
-            (d, i) => `<span class="rhythm-bar${d === today ? ' is-today' : ''}">
-              <span class="rhythm-bar__track"><span class="rhythm-bar__fill" style="--h:${Math.max(
-                4,
-                (counts[i] / peak) * 100
-              )}%"></span></span>
-              <span class="rhythm-bar__label">${formatDate(d, 'weekday').slice(0, 1)}</span>
-            </span>`
-          )
-          .join('')}
-      </div>
-      <p class="tiny muted">${peak > 1 ? `Busiest on ${formatDate(current[busiest], 'weekday-long')} — build around what already works.` : 'A quiet week so far. One check-in is plenty to begin.'}</p>
-    </section>`;
-  }
-
-  function rail(s) {
-    const nearest = state.goals
-      .slice()
-      .sort((a, b) => goalPercent(b) - goalPercent(a))[0];
-    const allDone = state.habits.length && s.doneToday === state.habits.length;
-    const pipLine = !state.habits.length
-      ? 'Pick the smallest habit you can imagine. The one that takes two minutes is the one that lasts.'
-      : allDone
-      ? 'Every row checked. That’s not a small thing — let it be enough for today.'
-      : s.longest?.streak > 2
-      ? `“${esc(s.longest.habit.name)}” is on a ${s.longest.streak}-day run. Keep the same cue and the same time.`
-      : 'Habits are kept by the cue, not the willpower. Attach the next one to something you already do.';
-    return `<aside class="habits-rail" aria-label="Habits at a glance">
-      <section class="rail-card card rail-card--puffy rail-card--pip">
-        ${pip({ mood: allDone ? 'celebrating' : state.habits.length ? 'happy' : 'thinking', size: 64 })}
-        <div>
-          <span class="card-kicker">Puffy says</span>
-          <p class="rail-puffy rail-pip">${pipLine}</p>
-        </div>
-      </section>
-      ${rhythmCard(s)}
-      ${
-        nearest
-          ? `<section class="rail-card card">
-              <div class="rail-card__head">
-                <span class="card-kicker">Closest to the finish</span>
-                <span class="tiny muted">${Math.round(goalPercent(nearest))}%</span>
-              </div>
-              <div class="goal-nearest">
-                ${ring({ value: goalPercent(nearest), size: 76, stroke: 7, label: `${Math.round(goalPercent(nearest))}%` })}
-                <div>
-                  <p class="goal-nearest__title">${esc(nearest.title)}</p>
-                  <p class="tiny muted">${goalRemaining(nearest)} · ${formatDate(nearest.targetDate, 'short')}</p>
-                </div>
-              </div>
-              <a class="card-link" href="#/review">See the week ${icon('arrow-right', 13)}</a>
-            </section>`
-          : ''
-      }
-      ${
-        s.bestEver?.best > 2
-          ? `<section class="rail-card card rail-card--quiet">
-              <span class="card-kicker">A quiet record</span>
-              <p class="rail-puffy rail-pip" style="margin-top:8px">Best run so far: <strong>${s.bestEver.best} days</strong> — ${esc(s.bestEver.habit.name)}.</p>
-            </section>`
-          : ''
-      }
-    </aside>`;
-  }
-
   function paint() {
     const s = summary();
     root.innerHTML = `<div class="page habits-page">
-      ${pageHead({
-        eyebrow: 'Small repetitions',
-        title: 'Tend the garden.',
-        sub: 'Habits are the quiet rows; goals are the stakes at the end. Check in when it fits — not to keep a number happy.',
-        actions: `
-          <button class="btn btn--ghost" type="button" data-action="add-goal">${icon('target', 16)} New goal</button>
-          <button class="btn btn--primary" type="button" data-action="add-habit">${icon('plus', 16)} New habit</button>`,
-      })}
-      ${ledger(s)}
-      <div class="habits-layout">
-        <div class="habits-main">
-          ${habitBoard(s)}
-          ${goalsSection()}
-        </div>
-        ${rail(s)}
+      ${topBar()}
+      <div class="habits-stack">
+        ${overviewTrio(s)}
+        ${habitBoard(s)}
+        ${goalsSection(s)}
       </div>
       <p class="sr-only" role="status" aria-live="polite">${esc(state.live)}</p>
     </div>`;
@@ -404,7 +405,9 @@ export default async function habitsPage(root, ctx) {
       });
     }
     if (state.focus) {
-      const selector = `[data-habit="${state.focus.id}"][data-date="${state.focus.date}"]`;
+      const selector = state.focus.quick
+        ? `[data-quick-today][data-habit="${state.focus.id}"][data-date="${state.focus.date}"]`
+        : `.habit-board [data-habit="${state.focus.id}"][data-date="${state.focus.date}"]`;
       root.querySelector(selector)?.focus({ preventScroll: true });
       state.focus = null;
     }
@@ -429,8 +432,8 @@ export default async function habitsPage(root, ctx) {
     const cadence = habit?.cadence || 'weekly';
     const target = Number(habit?.targetPerWeek) || 3;
     const sheet = openSheet({
-      eyebrow: isEdit ? 'Edit a row' : 'A new row',
-      title: isEdit ? 'Change a habit.' : 'Plant a habit.',
+      eyebrow: '',
+      title: isEdit ? 'Edit habit' : 'New habit',
       subtitle: 'Small, repeatable, and attached to something you already do.',
       body: `<form id="habit-form" novalidate>
         <div class="field">
@@ -556,8 +559,8 @@ export default async function habitsPage(root, ctx) {
     const unit = goal?.unit || '%';
     const units = GOAL_UNITS.includes(unit) ? GOAL_UNITS : [unit, ...GOAL_UNITS];
     const sheet = openSheet({
-      eyebrow: isEdit ? 'Edit a goal' : 'A new goal',
-      title: isEdit ? 'Change the stakes.' : 'Give it a direction.',
+      eyebrow: '',
+      title: isEdit ? 'Edit goal' : 'New goal',
       subtitle: 'A number, a unit, and a date. You can always adjust the pace.',
       body: `<form id="goal-form" novalidate>
         <div class="field">
@@ -661,7 +664,7 @@ export default async function habitsPage(root, ctx) {
     const unit = goal.unit || '%';
     const step = unit === '%' ? 1 : unit === 'km' || unit === 'hours' ? 0.5 : 1;
     const sheet = openSheet({
-      eyebrow: 'A step forward',
+      eyebrow: '',
       title: esc(goal.title),
       subtitle: `${goalValue(goal)} · ${formatDate(goal.targetDate, 'medium')}`,
       body: `<form id="progress-form" novalidate>
@@ -727,7 +730,7 @@ export default async function habitsPage(root, ctx) {
       const updated = await toggleHabit(id, date);
       state.habits = state.habits.map((h) => (h.id === id ? updated : h));
       state.live = `${habit.name} ${updated.log?.[date] ? 'kept' : 'unchecked'} for ${formatDate(date, 'long')}`;
-      state.focus = { id, date };
+      state.focus = { id, date, quick: Boolean(button.dataset.quickToday) };
       paint();
     } catch (err) {
       console.error(err);
@@ -749,6 +752,12 @@ export default async function habitsPage(root, ctx) {
       const next = state.weekOffset + delta;
       if (next > 0) return;
       state.weekOffset = next;
+      paint();
+      return;
+    }
+
+    if (event.target.closest('[data-week-reset]')) {
+      state.weekOffset = 0;
       paint();
       return;
     }
