@@ -4,7 +4,8 @@
   "description": "Puffy — Personal Life Administration System",
   "scripts": {
     "dev": "npx serve pla-frontend -l 4173",
-    "start": "npx serve pla-frontend -l 4173"
+    "start": "npx serve pla-frontend -l 4173",
+    "admin": "node admin-service/server.js"
   },
   "keywords": [
     "pwa",
@@ -12,5 +13,8 @@
     "local-first"
   ],
   "author": "",
-  "license": "ISC"
+  "license": "ISC",
+  "dependencies": {
+    "oracledb": "^26.2.0"
+  }
 }
